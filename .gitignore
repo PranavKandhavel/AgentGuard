@@ -1,0 +1,18 @@
+# --- Secrets: never commit these ---
+.env
+
+# --- Virtual environment (rebuilt from requirements.txt) ---
+.venv/
+
+# --- Python cache files (generated automatically) ---
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# --- Personal assistant files (kept private) ---
+claude.md
+CLAUDE.md
+.claude/
+
+# --- Editor settings ---
+.vscode/
