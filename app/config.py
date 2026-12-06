@@ -1,0 +1,24 @@
+"""App settings, read from environment variables or the .env file.
+
+Secrets (like the database password) live only in .env, never in code.
+"""
+
+from functools import lru_cache
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Every setting the app needs. A missing required one stops startup."""
+
+    # extra="ignore": .env also holds POSTGRES_* values meant for Docker; skip them.
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    # No default on purpose: if DATABASE_URL is missing, the app must not start.
+    database_url: str
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Load settings once and reuse them (reading .env on every call is wasteful)."""
+    return Settings()

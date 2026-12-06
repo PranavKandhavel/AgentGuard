@@ -5,8 +5,18 @@ Phase 2: Tool and agent registry
 Done when: data persists.
 
 ## Phase 2 checklist
-- [ ] Install Docker Desktop (not installed yet; needed for PostgreSQL)
-- [ ] My own function: is_valid_agent_id (owed from Phase 1)
+- [x] Install Docker Desktop (29.10.1, hello-world runs)
+- [x] Learn: what a database, table and SQL are (answers given to me)
+- [x] Postgres runs in Docker Compose (password in .env, port on 127.0.0.1)
+- [x] First SQL by hand: CREATE, INSERT, UNIQUE error, UPDATE
+- [x] Python connects: config.py, db.py, models.py (Agent, Tool); SELECT 1 works
+- [x] Alembic migration creates the tables
+- [x] Endpoints: register and list agents and tools (49 tests pass)
+- [x] Prove data persists: rows survived recreating the container (Done when met)
+- [x] docs/phase-2.md written
+- [ ] Phase 2 quiz passed
+- [x] My own function: is_valid_agent_id (written by me, tests pass)
+- [ ] Remove the duplicate stub of is_valid_agent_id
 - [ ] Phase 1 quiz + Phase 0 re-test (skipped to move faster)
 
 ## Phase 1 checklist (complete: traced a request)

@@ -1,0 +1,23 @@
+# Containers AgentGuard needs. Start: docker compose up -d   Stop: docker compose down
+# Values like ${POSTGRES_USER} are read from the .env file (never committed).
+
+services:
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      # ":?" makes Compose refuse to start if the value is missing,
+      # instead of silently starting a database with no password.
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB in .env}
+    ports:
+      # 127.0.0.1 = only this computer can connect, not others on the network.
+      - "127.0.0.1:5432:5432"
+    volumes:
+      # Data lives in a named volume, outside the container, so it survives
+      # the container being deleted and recreated.
+      - pgdata:/var/lib/postgresql/data
+
+volumes:
+  pgdata:

@@ -17,6 +17,27 @@ def is_valid_tool_name(name: str) -> bool:
     return all(char in ALLOWED_TOOL_NAME_CHARS for char in name)
 
 
+def is_valid_agent_id(agent_id: str) -> bool:
+    """Return True if agent_id follows our naming rule, else False.
+
+    Rule:
+      - length 3 to 64 characters
+      - the FIRST character must be a lowercase letter a-z
+      - every other character must be a-z, 0-9, "_" or "-"
+
+    Examples:
+      "demo_agent"   -> True
+      "bot-2"        -> True
+      "ab"           -> False  (too short)
+      "2bot"         -> False  (starts with a digit)
+      "Bot"          -> False  (uppercase)
+      "bot\\nFAKE"    -> False  (newline: could forge fake log lines)
+    """
+    # YOUR CODE HERE. Delete the line below and write the function.
+    # Hint: look at is_valid_tool_name above; you need one extra check.
+    raise NotImplementedError("is_valid_agent_id is not written yet")
+
+
 def describe_tool_call(agent_id: str, tool: str, argument_count: int) -> str:
     """Return a one-line, log-safe summary of a tool call.
 
@@ -29,3 +50,14 @@ def describe_tool_call(agent_id: str, tool: str, argument_count: int) -> str:
     """
     word = "argument" if argument_count == 1 else "arguments"
     return f"{agent_id} -> {tool} ({argument_count} {word})"
+
+def is_valid_agent_id(agent_id: str) -> bool:
+    if not 3 <= len(agent_id) <= 64:
+        return False
+
+    if not 'a' <= agent_id[0] <= 'z':
+        return False
+
+    allowed = "abcdefghijklmnopqrstuvwxyz0123456789_-"
+
+    return all(char in allowed for char in agent_id[1:])

@@ -7,6 +7,18 @@ uvicorn==0.55.0
 # Data validation: checks request bodies against our models (comes with fastapi; pinned so it can't change underneath us)
 pydantic==2.14.4
 
+# ORM: lets us describe tables as Python classes and query them without hand-written SQL
+sqlalchemy==2.1.10
+
+# Database driver: the piece that actually sends SQL to PostgreSQL ([binary] = prebuilt, no compiler needed)
+psycopg[binary]==3.3.9
+
+# Migrations: versioned scripts that create and change tables without losing data
+alembic==1.20.1
+
+# Settings: reads DATABASE_URL etc. from .env and refuses to start if one is missing
+pydantic-settings==2.16.4
+
 # Testing: runs our test functions and reports pass/fail
 pytest==9.2.0
 
