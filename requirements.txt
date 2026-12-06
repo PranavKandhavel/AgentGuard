@@ -1,0 +1,14 @@
+# Web framework: turns Python functions into API endpoints
+fastapi==0.165.2
+
+# Web server: runs the FastAPI app and listens for HTTP requests
+uvicorn==0.55.0
+
+# Data validation: checks request bodies against our models (comes with fastapi; pinned so it can't change underneath us)
+pydantic==2.14.4
+
+# Testing: runs our test functions and reports pass/fail
+pytest==9.2.0
+
+# HTTP client: FastAPI's TestClient uses it to send fake requests to our app
+httpx==0.29.0

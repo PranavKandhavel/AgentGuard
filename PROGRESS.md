@@ -1,26 +1,51 @@
 # Progress
 
 ## Current phase
-Phase 0: Setup and repo
-Done when: a hello-world app runs.
+Phase 2: Tool and agent registry
+Done when: data persists.
 
-## Phase 0 checklist
+## Phase 2 checklist
+- [ ] Install Docker Desktop (not installed yet; needed for PostgreSQL)
+- [ ] My own function: is_valid_agent_id (owed from Phase 1)
+- [ ] Phase 1 quiz + Phase 0 re-test (skipped to move faster)
+
+## Phase 1 checklist (complete: traced a request)
+- [x] Learn: Python type hints
+- [x] Learn: Pydantic models
+- [x] Learn: async basics
+- [x] ToolCallRequest model + POST /tool-calls endpoint
+- [x] First pytest tests (24 passing)
+- [ ] My own function: NOT done by me. Moved to Phase 2.
+- [x] Trace a request end to end (200, 405, 422 cases correct)
+- [x] docs/phase-1.md written
+- [ ] Phase 1 quiz passed (skipped at my request; owed in Phase 2)
+
+## Phase 0 checklist (complete: hello-world app runs)
 - [x] Learn: Git basics
 - [x] Learn: virtual environments
 - [x] Learn: Docker basics
 - [x] Install Python 3.12 (already installed; use `py -3.12`)
 - [ ] Install Docker Desktop (needed by Phase 2)
 - [x] git init + .gitignore + .env.example
-- [ ] Virtual environment + requirements.txt
-- [ ] Hello-world FastAPI app runs
-- [ ] docs/phase-0.md written
-- [ ] Phase 0 quiz passed
+- [x] Virtual environment + requirements.txt
+- [x] Hello-world FastAPI app runs (GET / returns 200, unknown path returns 404)
+- [x] My own function: GET /health (works; docstring and spacing still to add)
+- [x] docs/phase-0.md written
+- [ ] Phase 0 quiz passed (answers were given to me instead; re-test in the Phase 1 quiz)
+- [ ] /health docstring is a placeholder ("""."""), spacing still to fix
 
 ## Finished work
-(none yet)
+- Repo set up and pushed to GitHub.
+- Python 3.12.10 venv with pinned fastapi and uvicorn.
+- FastAPI app with GET / and GET /health (health written by me).
+- POST /tool-calls with Pydantic validation (422 on bad input), 24 tests.
+- Debugged: broken Anaconda Python registration; missing colon on a def line.
 
 ## Decisions
-- claude.md is kept out of Git (will be listed in .gitignore).
+- claude.md is kept out of Git (listed in .gitignore).
+- Python 3.12.10 from python.org (last 3.12 with a Windows installer).
+  A broken Anaconda install had registered a missing 3.12; reinstalling fixed it.
+- Dependencies pinned to exact versions in requirements.txt.
 
 ## Open questions
 (none yet)
