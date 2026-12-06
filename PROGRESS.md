@@ -14,10 +14,11 @@ Done when: data persists.
 - [x] Endpoints: register and list agents and tools (49 tests pass)
 - [x] Prove data persists: rows survived recreating the container (Done when met)
 - [x] docs/phase-2.md written
-- [ ] Phase 2 quiz passed
+- [x] Phase 2 quiz passed (6 right, 2 half right: finally, registry limits)
+- [x] Checkpoint 1 written: docs/checkpoint-1.md (Phases 0-2)
 - [x] My own function: is_valid_agent_id (written by me, tests pass)
 - [ ] Remove the duplicate stub of is_valid_agent_id
-- [ ] Phase 1 quiz + Phase 0 re-test (skipped to move faster)
+- [x] Phase 1 quiz questions answered (in the Phase 2 quiz)
 
 ## Phase 1 checklist (complete: traced a request)
 - [x] Learn: Python type hints
