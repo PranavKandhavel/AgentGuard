@@ -1,8 +1,36 @@
 # Progress
 
 ## Current phase
-Phase 2: Tool and agent registry
-Done when: data persists.
+Phase 4: Agent authentication (complete)
+Done when: unknown agents are rejected. (met)
+Next: Phase 5, policy engine.
+
+## Phase 4 checklist
+- [x] API keys: generated with secrets, only SHA-256 hash stored, shown once
+- [x] agents.key_hash column + Alembic migration (named unique constraint)
+- [x] My own function: parse_bearer_token (written by me, 11 tests pass)
+- [x] /tool-calls authenticates the caller; agent_id removed from the body
+- [x] Admin key (ADMIN_API_KEY in .env) protects register, list, activate
+- [x] JWT: POST /token swaps an API key for a 15-minute token (PyJWT)
+- [x] Tests: 138 passing
+- [x] Demo: key works, JWT works, made-up key 401, stranger cannot register
+- [x] docs/phase-4.md written
+- [x] Phase 4 quiz passed (5 right, 3 half right: key lifecycle, why no compare_digest for agents, fail closed)
+- [x] Step 3 questions answered (in the Phase 4 quiz)
+
+## Phase 3 checklist
+- [x] Fixed 9 test errors (Docker Desktop was not running)
+- [x] Removed the duplicate is_valid_agent_id stub
+- [x] Fake tool: fake_tools/orders.py (lookup_order on port 8001)
+- [x] tools.url column + Alembic migration (existing rows kept)
+- [x] Activate endpoints for agents and tools
+- [x] My own function: is_safe_tool_url (written by me, 11 tests pass)
+- [x] Forwarder: check agent and tool, forward with httpx, 5 s timeout, 502/504
+- [x] Tests: 78 passing (forwarding tests use httpx.MockTransport)
+- [x] Demo: scripts/demo_agent.py calls through the guard (Done when met)
+- [x] docs/phase-3.md written
+- [x] Phase 3 quiz passed (5 right, 3 half right: request path, error body, SSRF limits)
+- [x] Step 2 and 3 questions answered (in the Phase 3 quiz)
 
 ## Phase 2 checklist
 - [x] Install Docker Desktop (29.10.1, hello-world runs)
@@ -17,7 +45,7 @@ Done when: data persists.
 - [x] Phase 2 quiz passed (6 right, 2 half right: finally, registry limits)
 - [x] Checkpoint 1 written: docs/checkpoint-1.md (Phases 0-2)
 - [x] My own function: is_valid_agent_id (written by me, tests pass)
-- [ ] Remove the duplicate stub of is_valid_agent_id
+- [x] Remove the duplicate stub of is_valid_agent_id (done in Phase 3)
 - [x] Phase 1 quiz questions answered (in the Phase 2 quiz)
 
 ## Phase 1 checklist (complete: traced a request)
@@ -50,6 +78,9 @@ Done when: data persists.
 - Python 3.12.10 venv with pinned fastapi and uvicorn.
 - FastAPI app with GET / and GET /health (health written by me).
 - POST /tool-calls with Pydantic validation (422 on bad input), 24 tests.
+- Phase 2: agent/tool registry in Postgres with Alembic.
+- Phase 4: API keys (hashed), admin key, JWT access tokens.
+- Phase 3: AgentGuard forwards tool calls to a fake tool (checks, timeout, 502/504).
 - Debugged: broken Anaconda Python registration; missing colon on a def line.
 
 ## Decisions
@@ -59,4 +90,10 @@ Done when: data persists.
 - Dependencies pinned to exact versions in requirements.txt.
 
 ## Open questions
-(none yet)
+- A tool's normal 404 ("order not found") becomes a 502. Should AgentGuard
+  pass tool 4xx answers through to the agent instead?
+- Tool replies have no size limit yet.
+- is_safe_tool_url allows ANY port on localhost, e.g. AgentGuard's own
+  /agents/x/activate (8000) or Postgres (5432). Fix: allowlist host AND port,
+  (registering tools now needs the admin key, so only the admin can do this).
+- Tools are still reachable directly; when do we put them on a private network?

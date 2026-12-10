@@ -24,3 +24,6 @@ pytest==9.2.0
 
 # HTTP client: FastAPI's TestClient uses it to send fake requests to our app
 httpx==0.29.0
+
+# JWT: signs and checks short-lived access tokens (hand-written token code is a classic source of security bugs)
+pyjwt==2.15.1

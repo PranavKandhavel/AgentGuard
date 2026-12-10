@@ -16,6 +16,12 @@ class Settings(BaseSettings):
 
     # No default on purpose: if DATABASE_URL is missing, the app must not start.
     database_url: str
+    # The admin's secret: needed to register and activate agents and tools.
+    # No default: the app refuses to start without one (no "admin" by accident).
+    admin_api_key: str
+    # Signs JWT access tokens. Anyone who knows it can forge tokens for ANY agent,
+    # so it is a secret just like the admin key. No default.
+    jwt_secret: str
 
 
 @lru_cache

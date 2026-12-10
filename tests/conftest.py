@@ -12,12 +12,26 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.config import get_settings
+from app.config import Settings, get_settings
 from app.db import Base, get_session
 from app.main import app
 
 REAL_URL = make_url(get_settings().database_url)
 TEST_URL = REAL_URL.set(database=f"{REAL_URL.database}_test")
+
+# A FAKE admin key used only in tests (never the real one from .env).
+TEST_ADMIN_KEY = "test_admin_key_not_secret"
+# A FAKE JWT secret used only in tests (32+ chars, as HS256 needs).
+TEST_JWT_SECRET = "test_jwt_secret_not_secret_0123456789"
+# Headers to send on admin endpoints: client.post("/agents", ..., headers=ADMIN)
+ADMIN = {"Authorization": f"Bearer {TEST_ADMIN_KEY}"}
+
+
+def get_test_settings() -> Settings:
+    """The real settings, but with the fake secrets swapped in."""
+    return get_settings().model_copy(
+        update={"admin_api_key": TEST_ADMIN_KEY, "jwt_secret": TEST_JWT_SECRET}
+    )
 
 
 def _create_test_database_if_missing() -> None:
@@ -59,5 +73,6 @@ def client(test_engine) -> Iterator[TestClient]:
 
     # Swap the real get_session for the test one, only during this test.
     app.dependency_overrides[get_session] = get_test_session
+    app.dependency_overrides[get_settings] = get_test_settings
     yield TestClient(app)
     app.dependency_overrides.clear()

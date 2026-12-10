@@ -9,7 +9,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.validation import is_valid_agent_id, is_valid_tool_name
+from app.validation import is_safe_tool_url, is_valid_agent_id, is_valid_tool_name
 
 
 def _check_agent_id(value: str) -> str:
@@ -32,16 +32,12 @@ class ToolCallRequest(BaseModel):
     # extra="forbid": reject any field we did not declare (deny by default).
     model_config = ConfigDict(extra="forbid")
 
-    agent_id: str = Field(min_length=1, max_length=64)
+    # No agent_id here on purpose: who is calling comes from the API key.
+    # extra="forbid" means a body that still sends agent_id is rejected (422).
     tool: str = Field(min_length=1, max_length=64)
     # Arguments differ per tool (an email needs "to", a query needs "sql"),
     # so values can be any JSON type for now. The policy engine checks them later.
     arguments: dict[str, Any] = Field(default_factory=dict)
-
-    @field_validator("agent_id")
-    @classmethod
-    def check_agent_id(cls, value: str) -> str:
-        return _check_agent_id(value)
 
     @field_validator("tool")
     @classmethod
@@ -55,6 +51,8 @@ class ToolCallResponse(BaseModel):
     status: str
     agent_id: str
     tool: str
+    # Whatever JSON the tool replied with (a dict, a list, a number...).
+    result: Any = None
 
 
 # --- Registry: Create = what a client may send, Read = what we send back ---
@@ -87,6 +85,16 @@ class AgentRead(BaseModel):
     created_at: datetime
 
 
+class AgentCreated(AgentRead):
+    """Reply to POST /agents only: an AgentRead plus the plain API key.
+
+    This is the ONLY time the key is ever sent. AgentRead (used by GET /agents)
+    has no key field, so listing agents can never reveal one.
+    """
+
+    api_key: str
+
+
 class ToolCreate(BaseModel):
     """Body of POST /tools."""
 
@@ -94,11 +102,21 @@ class ToolCreate(BaseModel):
 
     name: str
     description: str = Field(default="", max_length=500)
+    # Optional at registration, but a tool without a url cannot be activated.
+    url: str = Field(default="", max_length=500)
 
     @field_validator("name")
     @classmethod
     def check_name(cls, value: str) -> str:
         return _check_tool_name(value)
+
+    @field_validator("url")
+    @classmethod
+    def check_url(cls, value: str) -> str:
+        # "" is allowed (no address yet). Anything else must pass the SSRF check.
+        if value and not is_safe_tool_url(value):
+            raise ValueError("tool url must be http(s) on an allowed host")
+        return value
 
 
 class ToolRead(BaseModel):
@@ -109,5 +127,14 @@ class ToolRead(BaseModel):
     id: int
     name: str
     description: str
+    url: str
     is_active: bool
     created_at: datetime
+
+
+class TokenResponse(BaseModel):
+    """Reply to POST /token (the standard OAuth2 field names)."""
+
+    access_token: str
+    token_type: str = "bearer"
+    expires_in: int  # seconds until the token stops working
