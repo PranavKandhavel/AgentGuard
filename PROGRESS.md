@@ -1,11 +1,31 @@
 # Progress
 
 ## Current phase
-Phase 6: Approval workflow (complete)
-Done when: an approved call runs only once. (met: concurrency test + live demo)
-Next: Phase 7, audit log.
+Phase 7: Audit log (built, speedrun; review + quiz owed)
+Done when: tampering is detected. (met: demo_audit.py names the edited entry; 282 tests)
 
-## Phase 6 checklist
+## Phase 7 checklist
+- [x] Plan agreed. My improvements: (1) separate intent and result entries -> adopted for
+      tool calls and approved calls; (2) requested/succeeded/failed for admin actions ->
+      replaced by one entry in the SAME transaction as the change, plus logged failures
+- [x] Step 1: app/audit_chain.py (canonical_json, canonical_time, HMAC compute_entry_hash)
+- [x] My own function: verify_chain (written by me, 22 tests pass). Review found a crash on
+      non-ASCII garbage (compare_digest needs ASCII str); I fixed it with bytes, and == for prev_hash
+- [x] Step 1 questions (all 4 right, with the WHY)
+- [x] Step 2: audit_log table + migration 694a4f9f062d (triggers added by hand: autogenerate
+      cannot see them), app/audit.py (advisory lock, append in caller's transaction), AUDIT_KEY
+- [x] Proved the lock matters: without it 20 parallel appends had only 6-10 distinct prev_hash
+- [x] Step 3: every event logged (intent/result for tool calls, same-transaction admin
+      actions + failed attempts, auth failures, approvals, expiry); audit failure -> 503;
+      GET /audit, GET /audit/verify (?known_hash catches deleted newest entries); 18 tests
+- [x] Step 4: scripts/demo_audit.py run live (trigger refused UPDATE; edit with trigger off
+      reported as entry 8; restored -> intact); docs/phase-7.md written
+- [ ] OWED: Step 2 questions (append vs record, trigger vs chain, lock held until commit)
+- [ ] OWED: my review of Step 3 code (app/main.py, app/audit.py)
+- [ ] OWED: Phase 7 quiz
+
+## Phase 6 checklist (complete: an approved call runs only once)
+
 - [x] Started Docker Desktop (was off again)
 - [x] Step 1: engine has require_approval; Decision has a 3-way Outcome (deny > approval > allow)
 - [x] Step 1 questions (1 half right: no WHY; 2 right; 3 wrong: extra="forbid" checks RULES, check_arguments checks CALLS)
@@ -19,6 +39,7 @@ Next: Phase 7, audit log.
 - [x] Step 3 questions: skipped, moved into the Phase 6 quiz
 - [x] Step 4: fake /refund tool, scripts/demo_approval.py run live (5 parallel approves -> one 200, refund ran once)
 - [x] docs/phase-6.md written
+- [x] Checkpoint 2 written: docs/checkpoint-2.md (Phases 3-6)
 - [x] Phase 6 quiz passed (3 right, 4 mostly right, 1 half right: 202 vs 200/403, said WHAT not WHY;
       Q1/Q7 missed the row lock as the reason the others see 0 rows)
 
@@ -114,6 +135,7 @@ Next: Phase 7, audit log.
 - Phase 3: AgentGuard forwards tool calls to a fake tool (checks, timeout, 502/504).
 - Phase 5: policy engine (deny by default, argument rules), rules stored in Postgres.
 - Phase 6: approval workflow (202 + pending, admin approve/reject, runs at most once).
+- Phase 7: hash-chained (HMAC) append-only audit log, tamper detection endpoint.
 - Debugged: broken Anaconda Python registration; missing colon on a def line.
 
 ## Decisions
@@ -123,6 +145,8 @@ Next: Phase 7, audit log.
 - Dependencies pinned to exact versions in requirements.txt.
 
 ## Open questions
+- Failed logins write audit rows and take the global lock: a flood of bad keys slows everyone (Phase 8).
+- Where should last_hash be kept outside the database? (anchoring)
 - An approval stuck in "approved" after a crash: who notices? (alerting, later phase)
 - Which human approved? Needs per-admin identities (Phase 7 audit).
 - A tool's normal 404 ("order not found") becomes a 502. Should AgentGuard

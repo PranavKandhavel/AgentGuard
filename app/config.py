@@ -22,6 +22,9 @@ class Settings(BaseSettings):
     # Signs JWT access tokens. Anyone who knows it can forge tokens for ANY agent,
     # so it is a secret just like the admin key. No default.
     jwt_secret: str
+    # Signs the audit log's hash chain (HMAC). Whoever has it AND database
+    # access could rebuild the chain, so it is a secret too. No default.
+    audit_key: str
 
 
 @lru_cache

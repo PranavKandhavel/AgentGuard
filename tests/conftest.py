@@ -23,6 +23,8 @@ TEST_URL = REAL_URL.set(database=f"{REAL_URL.database}_test")
 TEST_ADMIN_KEY = "test_admin_key_not_secret"
 # A FAKE JWT secret used only in tests (32+ chars, as HS256 needs).
 TEST_JWT_SECRET = "test_jwt_secret_not_secret_0123456789"
+# A FAKE audit HMAC key used only in tests.
+TEST_AUDIT_KEY = "test_audit_key_not_secret_0123456789"
 # Headers to send on admin endpoints: client.post("/agents", ..., headers=ADMIN)
 ADMIN = {"Authorization": f"Bearer {TEST_ADMIN_KEY}"}
 
@@ -30,7 +32,7 @@ ADMIN = {"Authorization": f"Bearer {TEST_ADMIN_KEY}"}
 def get_test_settings() -> Settings:
     """The real settings, but with the fake secrets swapped in."""
     return get_settings().model_copy(
-        update={"admin_api_key": TEST_ADMIN_KEY, "jwt_secret": TEST_JWT_SECRET}
+        update={"admin_api_key": TEST_ADMIN_KEY, "jwt_secret": TEST_JWT_SECRET, "audit_key": TEST_AUDIT_KEY}
     )
 
 

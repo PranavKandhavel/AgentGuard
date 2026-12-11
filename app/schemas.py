@@ -182,3 +182,37 @@ class ApprovalRead(BaseModel):
     created_at: datetime
     expires_at: datetime
     decided_at: datetime | None = None
+
+
+# --- Audit log (Phase 7) ---
+
+
+class AuditRead(BaseModel):
+    """One audit entry as returned to the admin."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    created_at: datetime
+    actor: str
+    action: str
+    target: str
+    outcome: str
+    details: dict[str, Any]
+    prev_hash: str
+    hash: str
+
+
+class AuditVerifyResult(BaseModel):
+    """Reply to GET /audit/verify.
+
+    Save last_hash somewhere OUTSIDE this database (a note, an email to
+    yourself). Pass it back later as ?known_hash=... to catch deleted
+    newest entries, which the chain alone cannot see.
+    """
+
+    intact: bool
+    entries: int
+    first_bad_id: int | None
+    last_hash: str
+    problem: str | None

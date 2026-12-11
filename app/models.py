@@ -8,7 +8,7 @@ These are NOT the same as the Pydantic schemas in schemas.py:
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, String, func
+from sqlalchemy import DDL, CheckConstraint, DateTime, ForeignKey, String, event, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -123,3 +123,60 @@ class Approval(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     # When a human approved or rejected it (None while pending).
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class AuditLog(Base):
+    """One entry in the append-only, hash-chained audit log.
+
+    Rows are only ever INSERTed. A trigger in Postgres (below) refuses
+    UPDATE, DELETE and TRUNCATE, and app/audit_chain.py can prove whether
+    any row was changed anyway (by someone who switched the trigger off).
+
+    No foreign keys on purpose: the log must keep "agent X did Y" even after
+    agent X is deleted, and it must log attempts by agents that never existed.
+    """
+
+    __tablename__ = "audit_log"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    # Set by Python, NOT by Postgres (no server_default): the time is part of
+    # the hashed data, so we must know it BEFORE we compute the hash.
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    actor: Mapped[str] = mapped_column(String(100))    # "agent:support_bot", "admin", "unknown"
+    action: Mapped[str] = mapped_column(String(64))    # "tool_call.forwarding", "tool.activate"
+    target: Mapped[str] = mapped_column(String(200))   # "refund", "approval:7"
+    outcome: Mapped[str] = mapped_column(String(32))   # "ok", "denied", "failed", "intent"
+    details: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    prev_hash: Mapped[str] = mapped_column(String(64))
+    hash: Mapped[str] = mapped_column(String(64), unique=True)
+
+
+# --- Append-only, enforced by Postgres itself (defence in depth) ---
+# The SAME SQL is copied into the Alembic migration. Migrations are history:
+# they must not change when this file changes later, so they keep their own copy.
+# Here it is attached to the table so test databases (made with create_all) get it too.
+# "%%" below: DDL() runs the text through Python's % formatting first, so a
+# single % (Postgres's placeholder in RAISE) must be written twice.
+
+AUDIT_BLOCK_FUNCTION_SQL = """
+CREATE OR REPLACE FUNCTION audit_log_block_changes() RETURNS trigger AS $$
+BEGIN
+    RAISE EXCEPTION 'audit_log is append-only: %% is not allowed', TG_OP;
+END;
+$$ LANGUAGE plpgsql
+"""
+# FOR EACH ROW triggers do not fire on TRUNCATE (it empties the table without
+# visiting rows), so TRUNCATE gets its own statement-level trigger.
+AUDIT_BLOCK_ROWS_TRIGGER_SQL = """
+CREATE TRIGGER audit_log_no_update_delete
+BEFORE UPDATE OR DELETE ON audit_log
+FOR EACH ROW EXECUTE FUNCTION audit_log_block_changes()
+"""
+AUDIT_BLOCK_TRUNCATE_TRIGGER_SQL = """
+CREATE TRIGGER audit_log_no_truncate
+BEFORE TRUNCATE ON audit_log
+FOR EACH STATEMENT EXECUTE FUNCTION audit_log_block_changes()
+"""
+
+for _sql in (AUDIT_BLOCK_FUNCTION_SQL, AUDIT_BLOCK_ROWS_TRIGGER_SQL, AUDIT_BLOCK_TRUNCATE_TRIGGER_SQL):
+    event.listen(AuditLog.__table__, "after_create", DDL(_sql).execute_if(dialect="postgresql"))
