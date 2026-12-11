@@ -1,11 +1,28 @@
 # Progress
 
 ## Current phase
-Phase 5: Policy engine (complete)
-Done when: allow and block work. (met)
-Next: Phase 6, approval workflow.
+Phase 6: Approval workflow (complete)
+Done when: an approved call runs only once. (met: concurrency test + live demo)
+Next: Phase 7, audit log.
 
-## Phase 5 checklist
+## Phase 6 checklist
+- [x] Started Docker Desktop (was off again)
+- [x] Step 1: engine has require_approval; Decision has a 3-way Outcome (deny > approval > allow)
+- [x] Step 1 questions (1 half right: no WHY; 2 right; 3 wrong: extra="forbid" checks RULES, check_arguments checks CALLS)
+- [x] Step 2: approvals table + migration (CHECK constraint on status), app/approvals.py state machine
+- [x] My own function: can_transition (written by me, 17 cases pass; type hint should say str)
+- [x] Step 2 questions (1 mostly right; 2 right incl. why set() is not enough; 3 right)
+- [x] Step 3: 202 + approval id, admin list/approve/reject, agent GET own, atomic UPDATE (_move),
+      lazy expiry, re-check at run time, no retries. 17 flow tests, 230 passing
+- [x] Proved the concurrency test can fail: without "status = current" all 10 approves ran the tool
+- [ ] Fix can_transition type hints (str, not ApprovalStatus) and add a docstring
+- [x] Step 3 questions: skipped, moved into the Phase 6 quiz
+- [x] Step 4: fake /refund tool, scripts/demo_approval.py run live (5 parallel approves -> one 200, refund ran once)
+- [x] docs/phase-6.md written
+- [x] Phase 6 quiz passed (3 right, 4 mostly right, 1 half right: 202 vs 200/403, said WHAT not WHY;
+      Q1/Q7 missed the row lock as the reason the others see 0 rows)
+
+## Phase 5 checklist (complete: allow and block work)
 - [x] Fixed 71 test errors (Docker Desktop was not running, again)
 - [x] Engine: app/policy.py, decide() with deny by default, deny overrides allow, fail closed
 - [x] Argument rules: type, required, max_length, pattern, min/max, allowed_values
@@ -96,6 +113,7 @@ Next: Phase 6, approval workflow.
 - Phase 4: API keys (hashed), admin key, JWT access tokens.
 - Phase 3: AgentGuard forwards tool calls to a fake tool (checks, timeout, 502/504).
 - Phase 5: policy engine (deny by default, argument rules), rules stored in Postgres.
+- Phase 6: approval workflow (202 + pending, admin approve/reject, runs at most once).
 - Debugged: broken Anaconda Python registration; missing colon on a def line.
 
 ## Decisions
@@ -105,6 +123,8 @@ Next: Phase 6, approval workflow.
 - Dependencies pinned to exact versions in requirements.txt.
 
 ## Open questions
+- An approval stuck in "approved" after a crash: who notices? (alerting, later phase)
+- Which human approved? Needs per-admin identities (Phase 7 audit).
 - A tool's normal 404 ("order not found") becomes a 502. Should AgentGuard
   pass tool 4xx answers through to the agent instead?
 - Tool replies have no size limit yet.

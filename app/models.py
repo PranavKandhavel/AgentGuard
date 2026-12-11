@@ -8,7 +8,7 @@ These are NOT the same as the Pydantic schemas in schemas.py:
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import DateTime, ForeignKey, String, func
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, String, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -79,3 +79,47 @@ class Policy(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+
+
+class Approval(Base):
+    """One tool call that is waiting for (or got) a human decision.
+
+    The life of a row is a state machine (see app/approvals.py):
+        pending -> approved -> executed / failed
+        pending -> rejected
+        pending -> expired
+    """
+
+    __tablename__ = "approvals"
+    # Defence in depth: even if Python code has a bug, Postgres itself
+    # refuses a status that is not one of these. (Kept in step with
+    # ApprovalStatus in app/approvals.py; a test checks they match.)
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending', 'approved', 'rejected', 'expired', 'executed', 'failed')",
+            name="ck_approvals_status",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    agent_name: Mapped[str] = mapped_column(
+        String(64), ForeignKey("agents.name", ondelete="CASCADE"), index=True
+    )
+    tool_name: Mapped[str] = mapped_column(
+        String(64), ForeignKey("tools.name", ondelete="CASCADE")
+    )
+    # Exactly the arguments the agent sent. The human approves THESE values;
+    # they are never changed afterwards.
+    arguments: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    # index=True: the admin's list asks "WHERE status = 'pending'" all the time.
+    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
+    # Filled in once the call has run: the tool's reply, or why it failed.
+    result: Mapped[Any | None] = mapped_column(JSONB)
+    error: Mapped[str | None] = mapped_column(String(200))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    # A pending request nobody looked at must not stay approvable forever.
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # When a human approved or rejected it (None while pending).
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

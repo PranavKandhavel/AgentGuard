@@ -4,24 +4,28 @@ Run with:  uvicorn app.main:app --reload
 """
 
 import hmac
+from datetime import datetime, timezone
 
 import httpx
-from fastapi import Depends, FastAPI, Header, HTTPException, Response, status
-from sqlalchemy import select
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response, status
+from sqlalchemy import ColumnElement, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.approvals import APPROVAL_LIFETIME, ApprovalStatus, can_transition
 from app.auth import API_KEY_PREFIX, generate_api_key, hash_api_key, parse_bearer_token
 from app.config import Settings, get_settings
 from app.db import get_session
 from app.forwarder import ForwardError, forward_call, get_http_client
-from app.models import Agent, Policy, Tool
-from app.policy import Decision, PolicyRule, decide
+from app.models import Agent, Approval, Policy, Tool
+from app.policy import Decision, Outcome, PolicyRule, decide
 from app.tokens import TOKEN_LIFETIME, create_access_token, read_access_token
 from app.schemas import (
     AgentCreate,
     AgentCreated,
     AgentRead,
+    ApprovalPending,
+    ApprovalRead,
     PolicyRead,
     ToolCallRequest,
     ToolCallResponse,
@@ -137,10 +141,11 @@ def issue_token(
 @app.post("/tool-calls")
 def create_tool_call(
     request: ToolCallRequest,
+    response: Response,
     agent: Agent = Depends(get_current_agent),
     session: Session = Depends(get_session),
     http_client: httpx.Client = Depends(get_http_client),
-) -> ToolCallResponse:
+) -> ToolCallResponse | ApprovalPending:
     """Check a tool call, forward it to the real tool, and relay the answer.
 
     By the time this runs, get_current_agent has proved who is calling.
@@ -152,6 +157,12 @@ def create_tool_call(
         raise HTTPException(status.HTTP_403_FORBIDDEN, "tool not allowed")
 
     decision = check_policy(session, agent.name, tool.name, request.arguments)
+    if decision.outcome == Outcome.NEEDS_APPROVAL:
+        # Do NOT run it. Park it for a human and tell the agent where to look.
+        # 202 Accepted = "received, but not done yet".
+        approval = _create_approval(session, agent.name, tool.name, request.arguments)
+        response.status_code = status.HTTP_202_ACCEPTED
+        return ApprovalPending(approval_id=approval.id, expires_at=approval.expires_at)
     if not decision.allowed:
         raise HTTPException(status.HTTP_403_FORBIDDEN, decision.reason)
 
@@ -186,7 +197,7 @@ def check_policy(session: Session, agent_name: str, tool_name: str, arguments: d
     try:
         rules = _load_rules(session, agent_name, tool_name)
     except Exception:
-        return Decision(False, "policy check failed")
+        return Decision(Outcome.DENY, "policy check failed")
     return decide(agent_name, tool_name, arguments, rules)
 
 
@@ -345,3 +356,198 @@ def delete_policy(policy_id: int, session: Session = Depends(get_session)) -> Re
     session.delete(row)
     session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+
+# --- Approvals (Phase 6): a human decides, then the call runs AT MOST once ---
+#
+# The one idea that makes "runs only once" true is _move() below:
+#     UPDATE approvals SET status = 'approved' WHERE id = 7 AND status = 'pending'
+# The check ("is it still pending?") and the change happen in ONE statement.
+# Postgres locks the row while it updates it, so if two requests race, the
+# second one waits, then finds status is no longer 'pending' and changes
+# 0 rows. Exactly one request "wins" and only the winner runs the tool.
+
+
+def _now() -> datetime:
+    """The current time, with a timezone (Postgres stores timestamptz)."""
+    return datetime.now(timezone.utc)
+
+
+def _create_approval(session: Session, agent_name: str, tool_name: str, arguments: dict) -> Approval:
+    """Save a new pending approval and return it (with its id filled in)."""
+    row = Approval(
+        agent_name=agent_name,
+        tool_name=tool_name,
+        arguments=arguments,
+        status=ApprovalStatus.PENDING.value,
+        expires_at=_now() + APPROVAL_LIFETIME,
+    )
+    session.add(row)
+    session.commit()
+    session.refresh(row)
+    return row
+
+
+def _move(
+    session: Session,
+    approval_id: int,
+    current: ApprovalStatus,
+    new: ApprovalStatus,
+    conditions: list[ColumnElement[bool]] | None = None,
+    **values: object,
+) -> bool:
+    """Atomically move one approval from `current` to `new`.
+
+    Returns True only if THIS call made the change. False means someone else
+    got there first, or the row was not in `current`, or the move is illegal.
+    """
+    if not can_transition(current, new):  # your function guards every move
+        return False
+    statement = (
+        update(Approval)
+        .where(Approval.id == approval_id, Approval.status == current, *(conditions or []))
+        .values(status=new, **values)
+    )
+    result = session.execute(statement)
+    session.commit()
+    # rowcount = how many rows the UPDATE changed: 1 = we won, 0 = we did not.
+    return result.rowcount == 1
+
+
+def _expire_overdue(session: Session) -> None:
+    """Mark every pending approval whose time is up as expired.
+
+    Called before reading or deciding approvals, so nobody sees (or approves)
+    a request that is already too old. "Lazy" expiry: no background job needed.
+    """
+    session.execute(
+        update(Approval)
+        .where(Approval.status == ApprovalStatus.PENDING, Approval.expires_at <= _now())
+        .values(status=ApprovalStatus.EXPIRED)
+    )
+    session.commit()
+
+
+def _not_pending_error(session: Session, approval_id: int) -> HTTPException:
+    """Why a decision could not be made: 404 if there is no such approval, else 409."""
+    row = session.get(Approval, approval_id)
+    if row is None:
+        return HTTPException(status.HTTP_404_NOT_FOUND, "approval not found")
+    return HTTPException(status.HTTP_409_CONFLICT, f"approval is {row.status}, not pending")
+
+
+def _tool_if_still_allowed(session: Session, approval: Approval) -> Tool | None:
+    """Re-check everything at RUN time, not just at request time.
+
+    Minutes may have passed since the agent asked: the agent or tool may
+    have been switched off, or a deny rule added. Returns the tool, or None.
+    """
+    agent = session.scalars(select(Agent).where(Agent.name == approval.agent_name)).first()
+    tool = session.scalars(select(Tool).where(Tool.name == approval.tool_name)).first()
+    if agent is None or not agent.is_active:
+        return None
+    if tool is None or not tool.is_active or not tool.url:
+        return None
+    decision = check_policy(session, agent.name, tool.name, approval.arguments)
+    if decision.outcome == Outcome.DENY:
+        return None
+    return tool
+
+
+def _run_approved(session: Session, approval: Approval, http_client: httpx.Client) -> None:
+    """Run an approved call once and record executed or failed.
+
+    No retries on failure: we cannot know whether the tool did the work
+    before it failed, and running a refund twice is worse than not at all.
+    A human looks at "failed" and decides what to do.
+    """
+    tool = _tool_if_still_allowed(session, approval)
+    if tool is None:
+        _move(session, approval.id, ApprovalStatus.APPROVED, ApprovalStatus.FAILED, error="call is no longer allowed")
+        return
+    try:
+        result = forward_call(http_client, tool.url, approval.arguments)
+    except ForwardError as error:
+        _move(session, approval.id, ApprovalStatus.APPROVED, ApprovalStatus.FAILED, error=error.message)
+        return
+    _move(session, approval.id, ApprovalStatus.APPROVED, ApprovalStatus.EXECUTED, result=result)
+
+
+@app.get("/approvals", dependencies=[Depends(require_admin)])
+def list_approvals(
+    # alias="status": the URL says ?status=pending, but "status" is already
+    # the name of FastAPI's status-code module in this file.
+    status_filter: ApprovalStatus | None = Query(default=None, alias="status"),
+    session: Session = Depends(get_session),
+) -> list[ApprovalRead]:
+    """List approvals, oldest first. ?status=pending shows the ones waiting for a human."""
+    _expire_overdue(session)
+    query = select(Approval).order_by(Approval.id)
+    if status_filter is not None:
+        query = query.where(Approval.status == status_filter)
+    return [ApprovalRead.model_validate(a) for a in session.scalars(query).all()]
+
+
+@app.post("/approvals/{approval_id}/approve", dependencies=[Depends(require_admin)])
+def approve(
+    approval_id: int,
+    session: Session = Depends(get_session),
+    http_client: httpx.Client = Depends(get_http_client),
+) -> ApprovalRead:
+    """A human says yes: run the call now, once, and return what happened.
+
+    A second approve (double click, retry, another admin) gets 409 and the
+    tool is NOT called again.
+    """
+    _expire_overdue(session)
+    won = _move(
+        session,
+        approval_id,
+        ApprovalStatus.PENDING,
+        ApprovalStatus.APPROVED,
+        # Also checked inside the UPDATE, so it cannot expire between checks.
+        conditions=[Approval.expires_at > _now()],
+        decided_at=_now(),
+    )
+    if not won:
+        raise _not_pending_error(session, approval_id)
+    approval = session.get(Approval, approval_id)
+    _run_approved(session, approval, http_client)
+    session.refresh(approval)
+    return ApprovalRead.model_validate(approval)
+
+
+@app.post("/approvals/{approval_id}/reject", dependencies=[Depends(require_admin)])
+def reject(approval_id: int, session: Session = Depends(get_session)) -> ApprovalRead:
+    """A human says no. The call never runs."""
+    _expire_overdue(session)
+    won = _move(
+        session,
+        approval_id,
+        ApprovalStatus.PENDING,
+        ApprovalStatus.REJECTED,
+        conditions=[Approval.expires_at > _now()],
+        decided_at=_now(),
+    )
+    if not won:
+        raise _not_pending_error(session, approval_id)
+    return ApprovalRead.model_validate(session.get(Approval, approval_id))
+
+
+@app.get("/approvals/{approval_id}")
+def read_own_approval(
+    approval_id: int,
+    agent: Agent = Depends(get_current_agent),
+    session: Session = Depends(get_session),
+) -> ApprovalRead:
+    """An agent checks on ITS OWN request (pending, executed + result, ...).
+
+    Another agent's approval answers 404, not 403: a 403 would confirm that
+    approval number N exists, which is already a small leak.
+    """
+    _expire_overdue(session)
+    row = session.get(Approval, approval_id)
+    if row is None or row.agent_name != agent.name:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "approval not found")
+    return ApprovalRead.model_validate(row)

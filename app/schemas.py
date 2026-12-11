@@ -150,3 +150,35 @@ class PolicyRead(PolicyRule):
 
     id: int
     created_at: datetime
+
+
+# --- Approvals (Phase 6) ---
+
+
+class ApprovalPending(BaseModel):
+    """Reply to POST /tool-calls (status 202) when a human must decide first.
+
+    The call has NOT run. The agent keeps approval_id and asks
+    GET /approvals/{approval_id} later to see what happened.
+    """
+
+    status: str = "pending_approval"
+    approval_id: int
+    expires_at: datetime
+
+
+class ApprovalRead(BaseModel):
+    """One approval as returned by the API (to the admin, or to its own agent)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    agent_name: str
+    tool_name: str
+    arguments: dict[str, Any]
+    status: str
+    result: Any = None
+    error: str | None = None
+    created_at: datetime
+    expires_at: datetime
+    decided_at: datetime | None = None
