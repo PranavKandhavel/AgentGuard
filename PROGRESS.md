@@ -1,9 +1,23 @@
 # Progress
 
 ## Current phase
-Phase 4: Agent authentication (complete)
-Done when: unknown agents are rejected. (met)
-Next: Phase 5, policy engine.
+Phase 5: Policy engine (complete)
+Done when: allow and block work. (met)
+Next: Phase 6, approval workflow.
+
+## Phase 5 checklist
+- [x] Fixed 71 test errors (Docker Desktop was not running, again)
+- [x] Engine: app/policy.py, decide() with deny by default, deny overrides allow, fail closed
+- [x] Argument rules: type, required, max_length, pattern, min/max, allowed_values
+- [x] My own function: check_argument (written by me, 20 cases pass)
+- [x] Fixed by me: re.error -> ValueError in the pattern validator
+- [x] policies table + Alembic migration (upgrade/downgrade/upgrade tested)
+- [x] Admin endpoints: POST, GET, DELETE /policies
+- [x] /tool-calls checks policy before forwarding (403 + reason)
+- [x] Tests: 187 passing
+- [x] Demo: allowed call works, bad value and extra argument blocked (Done when met)
+- [x] docs/phase-5.md written
+- [x] Phase 5 quiz passed (2 right, 1 mostly right, 5 half right: gave the WHAT, not the WHY; both follow-ups right)
 
 ## Phase 4 checklist
 - [x] API keys: generated with secrets, only SHA-256 hash stored, shown once
@@ -81,6 +95,7 @@ Next: Phase 5, policy engine.
 - Phase 2: agent/tool registry in Postgres with Alembic.
 - Phase 4: API keys (hashed), admin key, JWT access tokens.
 - Phase 3: AgentGuard forwards tool calls to a fake tool (checks, timeout, 502/504).
+- Phase 5: policy engine (deny by default, argument rules), rules stored in Postgres.
 - Debugged: broken Anaconda Python registration; missing colon on a def line.
 
 ## Decisions

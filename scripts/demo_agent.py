@@ -45,6 +45,15 @@ def setup(client: httpx.Client, admin_key: str) -> str:
     client.post(f"/agents/{name}/activate", headers=admin)
     client.post("/tools", json={"name": "lookup_order", "url": TOOL_URL}, headers=admin)
     client.post("/tools/lookup_order/activate", headers=admin)
+    # Phase 5: deny by default, so the admin must allow this agent explicitly:
+    # lookup_order only, with exactly one argument shaped like "A100".
+    rule = {
+        "agent": name,
+        "tool": "lookup_order",
+        "effect": "allow",
+        "arguments": {"order_id": {"type": "string", "pattern": "[A-Z][0-9]{1,9}"}},
+    }
+    client.post("/policies", json=rule, headers=admin)
     # Never print the key, not even part of it: terminals and logs get shared.
     print(f"Registered {name} and received its API key (kept in memory, not printed).")
     return api_key
@@ -65,17 +74,19 @@ def main() -> None:
     with httpx.Client(base_url=GUARD_URL, timeout=10.0) as client:
         api_key = setup(client, read_admin_key())
         call_tool(client, "1. Allowed call", api_key, "lookup_order", {"order_id": "A100"})
-        call_tool(client, "2. Tool says 'not found' (tool replied 404)", api_key, "lookup_order", {"order_id": "ZZZ"})
+        call_tool(client, "2. Tool says 'not found' (tool replied 404)", api_key, "lookup_order", {"order_id": "Z999"})
         call_tool(client, "3. Made-up key (unknown agent)", "ag_i_am_not_real", "lookup_order", {"order_id": "A100"})
         call_tool(client, "4. Unknown tool", api_key, "delete_everything", {})
+        call_tool(client, "5. Blocked by policy: bad argument value", api_key, "lookup_order", {"order_id": "A100' OR '1'='1"})
+        call_tool(client, "6. Blocked by policy: extra argument", api_key, "lookup_order", {"order_id": "A100", "show_card": True})
 
         # Swap the long-lived API key for a 15-minute token, then use the token.
         token_reply = client.post("/token", headers={"Authorization": f"Bearer {api_key}"}).json()
         print(f"\n(Got a JWT that expires in {token_reply['expires_in']} seconds)")
-        call_tool(client, "5. Same call, using the JWT instead of the key", token_reply["access_token"], "lookup_order", {"order_id": "A101"})
+        call_tool(client, "7. Same call, using the JWT instead of the key", token_reply["access_token"], "lookup_order", {"order_id": "A101"})
         stranger = client.post("/agents", json={"name": "intruder"})
         print()
-        print("6. Stranger tries to register itself (no admin key)")
+        print("8. Stranger tries to register itself (no admin key)")
         print(f"  {stranger.status_code}  {stranger.json()}")
     print()
     print("Now stop the fake tool (Ctrl+C in its terminal) and run this again: call 1 becomes 502.")

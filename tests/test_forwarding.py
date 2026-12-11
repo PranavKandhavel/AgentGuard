@@ -50,7 +50,18 @@ def setup_active(client: TestClient) -> dict[str, str]:
     client.post("/agents/demo_agent/activate", headers=ADMIN)
     client.post("/tools", json={"name": "lookup_order", "url": TOOL_URL}, headers=ADMIN)
     client.post("/tools/lookup_order/activate", headers=ADMIN)
+    # Phase 5: without a rule every call is denied, so allow this one.
+    client.post("/policies", json=ALLOW_LOOKUP_ORDER, headers=ADMIN)
     return auth(api_key)
+
+
+# demo_agent may call lookup_order with one argument: an order id like "A100".
+ALLOW_LOOKUP_ORDER = {
+    "agent": "demo_agent",
+    "tool": "lookup_order",
+    "effect": "allow",
+    "arguments": {"order_id": {"type": "string", "pattern": "[A-Z][0-9]{1,9}"}},
+}
 
 
 def auth(api_key: str) -> dict[str, str]:

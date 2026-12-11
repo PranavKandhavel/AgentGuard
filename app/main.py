@@ -6,7 +6,7 @@ Run with:  uvicorn app.main:app --reload
 import hmac
 
 import httpx
-from fastapi import Depends, FastAPI, Header, HTTPException, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Response, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -15,12 +15,14 @@ from app.auth import API_KEY_PREFIX, generate_api_key, hash_api_key, parse_beare
 from app.config import Settings, get_settings
 from app.db import get_session
 from app.forwarder import ForwardError, forward_call, get_http_client
-from app.models import Agent, Tool
+from app.models import Agent, Policy, Tool
+from app.policy import Decision, PolicyRule, decide
 from app.tokens import TOKEN_LIFETIME, create_access_token, read_access_token
 from app.schemas import (
     AgentCreate,
     AgentCreated,
     AgentRead,
+    PolicyRead,
     ToolCallRequest,
     ToolCallResponse,
     ToolCreate,
@@ -149,6 +151,10 @@ def create_tool_call(
     if tool is None or not tool.is_active or not tool.url:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "tool not allowed")
 
+    decision = check_policy(session, agent.name, tool.name, request.arguments)
+    if not decision.allowed:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, decision.reason)
+
     try:
         result = forward_call(http_client, tool.url, request.arguments)
     except ForwardError as error:
@@ -160,6 +166,28 @@ def create_tool_call(
         tool=request.tool,
         result=result,
     )
+
+
+def _load_rules(session: Session, agent_name: str, tool_name: str) -> list[PolicyRule]:
+    """Fetch the stored rules for this agent and tool, as engine objects."""
+    rows = session.scalars(
+        select(Policy).where(Policy.agent_name == agent_name, Policy.tool_name == tool_name)
+    ).all()
+    # PolicyRule(...) re-validates every stored rule. A row damaged in the
+    # database raises here, and check_policy turns that into a deny.
+    return [
+        PolicyRule(agent=r.agent_name, tool=r.tool_name, effect=r.effect, arguments=r.arguments)
+        for r in rows
+    ]
+
+
+def check_policy(session: Session, agent_name: str, tool_name: str, arguments: dict) -> Decision:
+    """Load the rules and ask the engine. Any error at all -> deny (fail closed)."""
+    try:
+        rules = _load_rules(session, agent_name, tool_name)
+    except Exception:
+        return Decision(False, "policy check failed")
+    return decide(agent_name, tool_name, arguments, rules)
 
 
 def require_admin(
@@ -265,3 +293,55 @@ def activate_tool(name: str, session: Session = Depends(get_session)) -> ToolRea
     tool.is_active = True
     session.commit()
     return ToolRead.model_validate(tool)
+
+
+# --- Policies: which agent may call which tool, with which arguments (admin only) ---
+
+
+def _policy_read(row: Policy) -> PolicyRead:
+    """Turn a stored row into the API reply (column names -> rule field names)."""
+    return PolicyRead(
+        id=row.id,
+        agent=row.agent_name,
+        tool=row.tool_name,
+        effect=row.effect,
+        arguments=row.arguments,
+        created_at=row.created_at,
+    )
+
+
+@app.post("/policies", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_admin)])
+def create_policy(body: PolicyRule, session: Session = Depends(get_session)) -> PolicyRead:
+    """Add one rule. The body was already validated by PolicyRule (bad rule -> 422)."""
+    _find_by_name(session, Agent, body.agent, "agent")  # 404 if unknown
+    _find_by_name(session, Tool, body.tool, "tool")
+    row = Policy(
+        agent_name=body.agent,
+        tool_name=body.tool,
+        effect=body.effect.value,
+        # mode="json": plain dicts and strings that fit in a JSONB column.
+        # exclude_none: store only the limits the admin actually set.
+        arguments={name: rule.model_dump(mode="json", exclude_none=True) for name, rule in body.arguments.items()},
+    )
+    session.add(row)
+    session.commit()
+    session.refresh(row)
+    return _policy_read(row)
+
+
+@app.get("/policies", dependencies=[Depends(require_admin)])
+def list_policies(session: Session = Depends(get_session)) -> list[PolicyRead]:
+    """List every rule, oldest first."""
+    rows = session.scalars(select(Policy).order_by(Policy.id)).all()
+    return [_policy_read(r) for r in rows]
+
+
+@app.delete("/policies/{policy_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(require_admin)])
+def delete_policy(policy_id: int, session: Session = Depends(get_session)) -> Response:
+    """Remove one rule. Removing the last allow rule blocks the agent again."""
+    row = session.get(Policy, policy_id)
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "policy not found")
+    session.delete(row)
+    session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

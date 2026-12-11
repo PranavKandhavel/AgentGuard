@@ -9,6 +9,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.policy import PolicyRule
 from app.validation import is_safe_tool_url, is_valid_agent_id, is_valid_tool_name
 
 
@@ -138,3 +139,14 @@ class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
     expires_in: int  # seconds until the token stops working
+
+
+# --- Policies: the body of POST /policies is exactly a PolicyRule ---
+# (agent, tool, effect, arguments), already validated by app/policy.py.
+
+
+class PolicyRead(PolicyRule):
+    """A stored policy rule as returned by the API: the rule plus its id."""
+
+    id: int
+    created_at: datetime
