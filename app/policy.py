@@ -1,12 +1,12 @@
 """The policy engine: decide whether one tool call is allowed.
 
 This file knows nothing about HTTP or the database. It only does:
-    (agent, tool, arguments, rules) -> Decision(allowed, reason)
+    (agent, tool, arguments, rules) -> Decision(outcome, reason)
 
 Three principles:
   1. Deny by default: if no rule allows a call, it is blocked.
-  2. Deny overrides allow: one matching deny rule blocks the call,
-     whatever the allow rules say.
+  2. Most cautious rule wins: deny > require_approval > allow.
+     One matching deny rule blocks the call, whatever the others say.
   3. Fail closed: if anything goes wrong while deciding, the call is blocked.
 """
 
@@ -19,10 +19,21 @@ from pydantic import BaseModel, ConfigDict, field_validator
 
 
 class Effect(StrEnum):
-    """What a rule does when it matches. (Phase 6 will add "require_approval".)"""
+    """What a rule does when it matches."""
 
     ALLOW = "allow"
     DENY = "deny"
+    # The call is fine in shape, but a human must say yes before it runs.
+    REQUIRE_APPROVAL = "require_approval"
+
+
+class Outcome(StrEnum):
+    """The engine's verdict. Three values, so one enum, not two booleans:
+    two booleans could say "allowed AND needs approval", which makes no sense."""
+
+    ALLOW = "allow"
+    DENY = "deny"
+    NEEDS_APPROVAL = "needs_approval"
 
 
 class ArgumentRule(BaseModel):
@@ -69,7 +80,7 @@ class PolicyRule(BaseModel):
     agent: str
     tool: str
     effect: Effect
-    # Only used by allow rules. Every argument the agent sends must be listed
+    # Used by allow and require_approval rules. Every argument the agent sends must be listed
     # here; an argument that is not listed blocks the call (deny by default).
     # An empty dict means "this tool may only be called with no arguments".
     arguments: dict[str, ArgumentRule] = {}
@@ -77,10 +88,15 @@ class PolicyRule(BaseModel):
 
 @dataclass(frozen=True)
 class Decision:
-    """The engine's answer. frozen=True: nobody can flip allowed after the fact."""
+    """The engine's answer. frozen=True: nobody can change it after the fact."""
 
-    allowed: bool
+    outcome: Outcome
     reason: str
+
+    @property
+    def allowed(self) -> bool:
+        """True only for a plain allow. needs_approval is NOT allowed (yet)."""
+        return self.outcome == Outcome.ALLOW
 
 def check_argument(value: Any, rule: ArgumentRule) -> bool:
     # 1. Type check
@@ -141,24 +157,42 @@ def _matching_rules(agent: str, tool: str, rules: list[PolicyRule]) -> list[Poli
     return [r for r in rules if r.agent == agent and r.tool == tool]
 
 
+def _first_problem(arguments: dict[str, Any], rules: list[PolicyRule]) -> str | None:
+    """None if ANY of the rules accepts the arguments, else the first reason why not."""
+    first_problem = ""
+    for rule in rules:
+        problem = check_arguments(arguments, rule.arguments)
+        if problem is None:
+            return None
+        first_problem = first_problem or problem
+    return first_problem
+
+
 def _decide(agent: str, tool: str, arguments: dict[str, Any], rules: list[PolicyRule]) -> Decision:
     matching = _matching_rules(agent, tool, rules)
 
-    # Deny overrides allow: check deny rules first.
+    # 1. Deny overrides everything: check deny rules first.
     if any(r.effect == Effect.DENY for r in matching):
-        return Decision(False, "denied by policy")
+        return Decision(Outcome.DENY, "denied by policy")
 
+    approval_rules = [r for r in matching if r.effect == Effect.REQUIRE_APPROVAL]
     allow_rules = [r for r in matching if r.effect == Effect.ALLOW]
-    if not allow_rules:
-        return Decision(False, "no policy allows this call")  # deny by default
-    # Allowed if ANY allow rule accepts the arguments.
-    first_problem = ""
-    for rule in allow_rules:
-        problem = check_arguments(arguments, rule.arguments)
-        if problem is None:
-            return Decision(True, "allowed by policy")
-        first_problem = first_problem or problem
-    return Decision(False, first_problem)
+    if not approval_rules and not allow_rules:
+        return Decision(Outcome.DENY, "no policy allows this call")  # deny by default
+
+    # 2. Approval beats allow: if an approval rule accepts these arguments, a
+    #    human must decide, even if an allow rule would accept them too.
+    approval_problem = _first_problem(arguments, approval_rules)
+    if approval_rules and approval_problem is None:
+        return Decision(Outcome.NEEDS_APPROVAL, "needs human approval")
+
+    # 3. Allowed if ANY allow rule accepts the arguments.
+    allow_problem = _first_problem(arguments, allow_rules)
+    if allow_rules and allow_problem is None:
+        return Decision(Outcome.ALLOW, "allowed by policy")
+
+    # 4. Nothing accepted them: report the first problem we found.
+    return Decision(Outcome.DENY, allow_problem or approval_problem or "no policy allows this call")
 
 def decide(agent: str, tool: str, arguments: dict[str, Any], rules: list[PolicyRule]) -> Decision:
     """Decide one tool call. Never raises: any error becomes a deny (fail closed)."""
@@ -166,4 +200,4 @@ def decide(agent: str, tool: str, arguments: dict[str, Any], rules: list[PolicyR
         return _decide(agent, tool, arguments, rules)
     except Exception:
         # Deliberately broad: whatever broke, the safe answer is "no".
-        return Decision(False, "policy check failed")
+        return Decision(Outcome.DENY, "policy check failed")

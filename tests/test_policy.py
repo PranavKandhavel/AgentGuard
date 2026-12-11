@@ -3,7 +3,7 @@
 import pytest
 from pydantic import ValidationError
 
-from app.policy import ArgumentRule, Effect, PolicyRule, check_argument, decide
+from app.policy import ArgumentRule, Effect, Outcome, PolicyRule, check_argument, decide
 
 # --- Helpers ---
 
@@ -102,6 +102,57 @@ def test_engine_error_means_deny(monkeypatch: pytest.MonkeyPatch) -> None:
     decision = decide("support_bot", "lookup_order", {}, [allow()])
     assert not decision.allowed
     assert decision.reason == "policy check failed"
+
+
+# --- require_approval: deny > require_approval > allow ---
+
+SMALL = ArgumentRule(type="integer", min_value=1, max_value=100)
+LARGE = ArgumentRule(type="integer", min_value=101)
+
+
+def approval(agent: str = "support_bot", tool: str = "refund", **arguments: ArgumentRule) -> PolicyRule:
+    return PolicyRule(agent=agent, tool=tool, effect=Effect.REQUIRE_APPROVAL, arguments=arguments)
+
+
+REFUND_RULES = [allow(tool="refund", amount=SMALL), approval(amount=LARGE)]
+
+
+def test_small_refund_is_allowed() -> None:
+    decision = decide("support_bot", "refund", {"amount": 50}, REFUND_RULES)
+    assert decision.outcome == Outcome.ALLOW
+    assert decision.allowed
+
+
+def test_large_refund_needs_approval() -> None:
+    decision = decide("support_bot", "refund", {"amount": 500}, REFUND_RULES)
+    assert decision.outcome == Outcome.NEEDS_APPROVAL
+    assert not decision.allowed  # waiting for a human is NOT allowed
+
+
+def test_bad_refund_matches_neither_and_is_denied() -> None:
+    decision = decide("support_bot", "refund", {"amount": -5}, REFUND_RULES)
+    assert decision.outcome == Outcome.DENY
+    assert decision.reason == "argument 'amount' has a value that is not allowed"
+
+
+def test_approval_beats_allow_when_both_match() -> None:
+    rules = [allow(tool="refund", amount=SMALL), approval(amount=SMALL)]
+    assert decide("support_bot", "refund", {"amount": 50}, rules).outcome == Outcome.NEEDS_APPROVAL
+
+
+def test_deny_beats_approval() -> None:
+    rules = [approval(amount=LARGE), deny(tool="refund")]
+    assert decide("support_bot", "refund", {"amount": 500}, rules).outcome == Outcome.DENY
+
+
+def test_approval_rule_alone_still_checks_arguments() -> None:
+    rules = [approval(amount=LARGE)]
+    assert decide("support_bot", "refund", {"amount": 500, "extra": 1}, rules).outcome == Outcome.DENY
+
+
+def test_approval_rule_for_other_agent_does_not_apply() -> None:
+    rules = [approval(agent="other_bot", amount=LARGE)]
+    assert decide("support_bot", "refund", {"amount": 500}, rules).outcome == Outcome.DENY
 
 
 # --- Rule shapes are validated when built ---
