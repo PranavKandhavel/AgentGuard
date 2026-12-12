@@ -1,6 +1,39 @@
 # Progress
 
 ## Current phase
+Phases 8 + 9 built by Claude at my request (2026-12-12); I study them before Phase 10.
+Next: Phase 10 (MCP support), only after the owed study + quizzes for 7, 8, 9.
+Checkpoint 3 written: docs/checkpoint-3.md (Phases 7-9, with 22 interview questions + answers).
+
+## Phase 9 checklist (Done when: test cases pass -> met, 92 Phase 9 tests; 403 total)
+- [x] app/masking.py: SECRET, EMAIL, CARD (+ Luhn), SSN, PHONE -> [LABEL] + counts
+- [x] app/injection.py: argument scan (control chars, path traversal, SQL, shell),
+      reply scan (prompt injection), NFKC + whitespace normalization
+- [x] /tool-calls and approved runs: scan args (403), scan reply (502 withheld), mask reply
+- [x] Tests: test_masking.py (32), test_injection.py (52, incl. 4 KNOWN BYPASSES), test_phase9_api.py (8)
+- [x] Tests caught 2 phone-regex bugs (Indian 5+5 groups; half-masking a non-card)
+- [x] Fake tool: A100 has fake email/phone/test card, A103 has an injected note
+- [x] Live demo (scripts/demo_phase8_9.py): masked, withheld, 3 attacks blocked
+- [x] docs/phase-9.md written (decision: own regex instead of Presidio)
+- [ ] OWED: study checklist in docs/phase-9.md
+- [ ] OWED: my own function: write passes_luhn myself
+- [ ] OWED: Phase 9 quiz
+
+## Phase 8 checklist (Done when: floods are throttled -> met)
+- [x] Redis in docker-compose (password in .env), redis==8.1.0
+- [x] app/limits.py: fixed-window counters (INCR + EXPIRE in MULTI/EXEC)
+- [x] Rate limit per agent per minute, daily budget per agent, failed-login lock-out per IP
+- [x] 429 + Retry-After; Redis down -> 503 (fail closed); only first refusal audited
+- [x] Closed the Phase 7 open question: a bad-key flood now writes at most 10 audit rows/min/IP
+- [x] Tests: test_limits.py (14, incl. 50 parallel hits -> exactly 10 allowed), test_limits_api.py (15)
+- [x] Live demo: 100 parallel calls -> 55 x 200 + 45 x 429 (5 already used); 15 bad keys -> 10 x 401 + 5 x 429;
+      audit had 10 auth.failed + 1 throttled, chain intact
+- [x] docs/phase-8.md written
+- [ ] OWED: study checklist in docs/phase-8.md
+- [ ] OWED: my own function: write seconds_left myself
+- [ ] OWED: Phase 8 quiz
+
+## Phase 7 checklist
 Phase 7: Audit log (built, speedrun; review + quiz owed)
 Done when: tampering is detected. (met: demo_audit.py names the edited entry; 282 tests)
 
@@ -136,6 +169,8 @@ Done when: tampering is detected. (met: demo_audit.py names the edited entry; 28
 - Phase 5: policy engine (deny by default, argument rules), rules stored in Postgres.
 - Phase 6: approval workflow (202 + pending, admin approve/reject, runs at most once).
 - Phase 7: hash-chained (HMAC) append-only audit log, tamper detection endpoint.
+- Phase 8: Redis rate limit, daily budget, failed-login lock-out (429, fail closed).
+- Phase 9: masking of tool replies, argument + prompt-injection checks (with known limits).
 - Debugged: broken Anaconda Python registration; missing colon on a def line.
 
 ## Decisions
@@ -145,7 +180,11 @@ Done when: tampering is detected. (met: demo_audit.py names the edited entry; 28
 - Dependencies pinned to exact versions in requirements.txt.
 
 ## Open questions
-- Failed logins write audit rows and take the global lock: a flood of bad keys slows everyone (Phase 8).
+- (Solved in Phase 8) Failed logins flooding the audit lock: lock-out after 10/min/IP.
+- Throughput: ~55 allowed calls took ~20 s under a 20-way flood (global audit lock + DB pool of 15).
+- Per-IP lock-out is weak behind a proxy (everyone shares one IP). Trust X-Forwarded-For only from known proxies?
+- Per-agent limits (instead of global settings) need columns + admin endpoints.
+- Fixed window allows a 2x burst at the minute boundary; sliding window or token bucket later?
 - Where should last_hash be kept outside the database? (anchoring)
 - An approval stuck in "approved" after a crash: who notices? (alerting, later phase)
 - Which human approved? Needs per-admin identities (Phase 7 audit).

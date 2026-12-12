@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import Settings, get_settings
 from app.db import Base, get_session
+from app.limits import redis_client
 from app.main import app
 
 REAL_URL = make_url(get_settings().database_url)
@@ -27,12 +28,20 @@ TEST_JWT_SECRET = "test_jwt_secret_not_secret_0123456789"
 TEST_AUDIT_KEY = "test_audit_key_not_secret_0123456789"
 # Headers to send on admin endpoints: client.post("/agents", ..., headers=ADMIN)
 ADMIN = {"Authorization": f"Bearer {TEST_ADMIN_KEY}"}
+# Redis has 16 numbered databases (0-15). The app uses 0, tests use 15,
+# so emptying the test counters can never touch real ones.
+TEST_REDIS_URL = get_settings().redis_url.rsplit("/", 1)[0] + "/15"
 
 
 def get_test_settings() -> Settings:
     """The real settings, but with the fake secrets swapped in."""
     return get_settings().model_copy(
-        update={"admin_api_key": TEST_ADMIN_KEY, "jwt_secret": TEST_JWT_SECRET, "audit_key": TEST_AUDIT_KEY}
+        update={
+            "admin_api_key": TEST_ADMIN_KEY,
+            "jwt_secret": TEST_JWT_SECRET,
+            "audit_key": TEST_AUDIT_KEY,
+            "redis_url": TEST_REDIS_URL,
+        }
     )
 
 
@@ -64,6 +73,8 @@ def client(test_engine) -> Iterator[TestClient]:
     # Start every test from empty tables, so tests cannot affect each other.
     Base.metadata.drop_all(test_engine)
     Base.metadata.create_all(test_engine)
+    # Same for Redis: no rate-limit counters left over from another test.
+    redis_client(TEST_REDIS_URL).flushdb()
     TestSession = sessionmaker(bind=test_engine)
 
     def get_test_session() -> Iterator[Session]:

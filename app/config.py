@@ -26,6 +26,14 @@ class Settings(BaseSettings):
     # access could rebuild the chain, so it is a secret too. No default.
     audit_key: str
 
+    # Phase 8: Redis holds the rate-limit and budget counters. The URL contains
+    # the Redis password, so it lives in .env. No default.
+    redis_url: str
+    # Limits. Defaults are fine for a demo; override in .env (e.g. RATE_LIMIT_PER_MINUTE=120).
+    rate_limit_per_minute: int = 60     # tool calls per agent per minute
+    daily_call_budget: int = 1000       # forwarded tool calls per agent per day (UTC)
+    failed_auth_per_minute: int = 10    # failed logins per IP address per minute
+
 
 @lru_cache
 def get_settings() -> Settings:

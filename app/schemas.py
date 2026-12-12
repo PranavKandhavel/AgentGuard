@@ -52,8 +52,11 @@ class ToolCallResponse(BaseModel):
     status: str
     agent_id: str
     tool: str
-    # Whatever JSON the tool replied with (a dict, a list, a number...).
+    # Whatever JSON the tool replied with (a dict, a list, a number...),
+    # with sensitive data replaced by [EMAIL], [CARD], ... (Phase 9).
     result: Any = None
+    # How many items of each kind were hidden, e.g. {"EMAIL": 1}. Never WHAT they were.
+    masked: dict[str, int] = {}
 
 
 # --- Registry: Create = what a client may send, Read = what we send back ---

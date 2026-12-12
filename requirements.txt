@@ -27,3 +27,6 @@ httpx==0.29.0
 
 # JWT: signs and checks short-lived access tokens (hand-written token code is a classic source of security bugs)
 pyjwt==2.15.1
+
+# Redis client (Phase 8): talks to Redis, where rate-limit and budget counters live
+redis==8.1.0

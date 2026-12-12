@@ -87,6 +87,7 @@ def test_allowed_call_is_forwarded_and_result_returned(client: TestClient) -> No
         "agent_id": "demo_agent",  # taken from the key, not from the body
         "tool": "lookup_order",
         "result": {"order_id": "A100", "status": "shipped"},
+        "masked": {},  # Phase 9: nothing sensitive in this reply
     }
     # The tool got exactly one call, at the registered url, with the arguments.
     assert len(received) == 1

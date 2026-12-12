@@ -52,7 +52,7 @@ def test_deny_rule_blocks_even_with_allow_rule(client: TestClient) -> None:
 def test_bad_argument_value_is_blocked(client: TestClient) -> None:
     received = use_fake_tool(ok_tool)
     headers = setup_active(client)
-    body = {"tool": "lookup_order", "arguments": {"order_id": "A100' OR '1'='1"}}
+    body = {"tool": "lookup_order", "arguments": {"order_id": "a100"}}  # lowercase: fails the policy pattern
     response = client.post("/tool-calls", json=body, headers=headers)
     assert response.status_code == 403
     assert response.json() == {"detail": "argument 'order_id' has a value that is not allowed"}

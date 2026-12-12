@@ -5,11 +5,13 @@ Run with:  uvicorn app.main:app --reload
 
 import hmac
 import logging
+import time
 from datetime import datetime, timezone
 
 import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response, status
 from fastapi.responses import JSONResponse
+from redis import Redis
 from sqlalchemy import ColumnElement, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -20,6 +22,18 @@ from app.auth import API_KEY_PREFIX, generate_api_key, hash_api_key, parse_beare
 from app.config import Settings, get_settings
 from app.db import get_session
 from app.forwarder import ForwardError, forward_call, get_http_client
+from app.injection import scan_arguments, scan_output
+from app.limits import (
+    MINUTE,
+    LimitUnavailable,
+    count_failed_auth,
+    hit_rate_limit,
+    is_locked_out,
+    redis_client,
+    seconds_left,
+    spend_daily_budget,
+)
+from app.masking import mask_data
 from app.models import Agent, Approval, AuditLog, Policy, Tool
 from app.policy import Decision, Outcome, PolicyRule, decide
 from app.tokens import TOKEN_LIFETIME, create_access_token, read_access_token
@@ -67,6 +81,32 @@ def audit_unavailable(request: Request, exc: AuditError) -> JSONResponse:
     )
 
 
+@app.exception_handler(LimitUnavailable)
+def limiter_unavailable(request: Request, exc: LimitUnavailable) -> JSONResponse:
+    """If Redis is down we cannot count, so we cannot enforce limits: block (fail closed).
+
+    The other choice, "fail open" (let everything through while Redis is
+    down), keeps the service up, but an attacker who can knock Redis over
+    would then switch off every limit.
+    """
+    return JSONResponse(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        content={"detail": "rate limiter unavailable; request blocked"},
+    )
+
+
+def get_redis(settings: Settings = Depends(get_settings)) -> Redis:
+    """FastAPI dependency: the shared Redis client (tests swap in a test database)."""
+    return redis_client(settings.redis_url)
+
+
+def _too_many_requests(detail: str, retry_after: int) -> HTTPException:
+    """429 reply. Retry-After tells a well-behaved client how many seconds to wait."""
+    return HTTPException(
+        status.HTTP_429_TOO_MANY_REQUESTS, detail, headers={"Retry-After": str(retry_after)}
+    )
+
+
 @app.get("/")
 def read_root() -> dict[str, str]:
     """Answer GET / with a greeting, to prove the server is running."""
@@ -109,16 +149,51 @@ def _agent_from_jwt(session: Session, token: str, secret: str) -> Agent | None:
     return session.scalars(select(Agent).where(Agent.name == agent_name)).first()
 
 
-def _require_active(agent: Agent | None, auditor: Auditor, path: str) -> Agent:
+def _client_ip(request: Request) -> str:
+    """The caller's IP address. Behind a proxy this is the PROXY's address
+    (then every caller shares one counter); see docs/phase-8.md."""
+    return request.client.host if request.client else "unknown"
+
+
+def _refuse_if_locked_out(request: Request, r: Redis, settings: Settings) -> None:
+    """Phase 8: an IP that failed too often this minute is refused AT ONCE.
+
+    No database lookup and no audit write, so a flood of bad keys can no
+    longer queue up on the audit lock and slow everyone down. Even a correct
+    key is refused while locked out: otherwise guessing would still pay off.
+    """
+    now = time.time()
+    if is_locked_out(r, _client_ip(request), settings.failed_auth_per_minute, now):
+        raise _too_many_requests("too many failed attempts; try again later", seconds_left(now, MINUTE))
+
+
+def _record_failed_auth(request: Request, r: Redis, settings: Settings, auditor: Auditor, reason: str) -> None:
+    """Count one failed login for this IP and log it.
+
+    At most `failed_auth_per_minute` entries per IP per minute reach the audit
+    log; the last one says locked_out=true. After that _refuse_if_locked_out
+    stops the requests before they get here.
+    """
+    result = count_failed_auth(r, _client_ip(request), settings.failed_auth_per_minute, time.time())
+    if result.count > result.limit:
+        return  # a few slipped past the lock-out check at the same moment: already logged enough
+    details: dict = {"reason": reason}
+    if result.count == result.limit:
+        details["locked_out"] = True
+    auditor.record(UNKNOWN_ACTOR, "auth.failed", request.url.path, "failed", details)
+
+
+def _require_active(agent: Agent | None, auditor: Auditor, request: Request, r: Redis, settings: Settings) -> Agent:
     """401 if we do not know the agent, 403 if it is switched off. Both are logged.
 
     The credential itself is NEVER logged, not even part of it.
     """
     if agent is None:
-        auditor.record(UNKNOWN_ACTOR, "auth.failed", path, "failed", {"reason": "missing or invalid credentials"})
+        _record_failed_auth(request, r, settings, auditor, "missing or invalid credentials")
         raise _unauthorized()
     if not agent.is_active:
-        auditor.record(_agent_actor(agent.name), "auth.failed", path, "denied", {"reason": "agent inactive"})
+        # Not a guessing attempt (the key was right), so not counted for lock-out.
+        auditor.record(_agent_actor(agent.name), "auth.failed", request.url.path, "denied", {"reason": "agent inactive"})
         raise HTTPException(status.HTTP_403_FORBIDDEN, "agent not allowed")
     return agent
 
@@ -127,18 +202,21 @@ def get_agent_from_api_key(
     request: Request,
     authorization: str | None = Header(default=None),
     session: Session = Depends(get_session),
+    settings: Settings = Depends(get_settings),
     auditor: Auditor = Depends(get_auditor),
+    r: Redis = Depends(get_redis),
 ) -> Agent:
     """FastAPI dependency: the calling agent, proven by its API KEY only.
 
     Used by POST /token. A JWT is NOT accepted here: otherwise a stolen
     token could be swapped for a fresh one forever, and never expire.
     """
+    _refuse_if_locked_out(request, r, settings)
     api_key = parse_bearer_token(authorization)
     agent = None
     if api_key is not None and api_key.startswith(API_KEY_PREFIX):
         agent = _agent_from_api_key(session, api_key)
-    return _require_active(agent, auditor, request.url.path)
+    return _require_active(agent, auditor, request, r, settings)
 
 
 def get_current_agent(
@@ -147,12 +225,15 @@ def get_current_agent(
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
     auditor: Auditor = Depends(get_auditor),
+    r: Redis = Depends(get_redis),
 ) -> Agent:
     """FastAPI dependency: the calling agent, proven by an API key OR a JWT.
 
     401 = we do not know who you are (no credential, malformed, unknown, expired).
     403 = we know who you are, but you are switched off.
+    429 = this IP failed too many times this minute (Phase 8).
     """
+    _refuse_if_locked_out(request, r, settings)
     credential = parse_bearer_token(authorization)
     agent = None
     # Our API keys always start with "ag_"; anything else is treated as a JWT.
@@ -162,7 +243,7 @@ def get_current_agent(
         agent = _agent_from_jwt(session, credential, settings.jwt_secret)
     # is_active is checked on EVERY call, JWT or not: switching an agent off
     # stops its tokens at once, even if they have not expired yet.
-    return _require_active(agent, auditor, request.url.path)
+    return _require_active(agent, auditor, request, r, settings)
 
 
 def _unauthorized() -> HTTPException:
@@ -203,23 +284,43 @@ def create_tool_call(
     session: Session = Depends(get_session),
     http_client: httpx.Client = Depends(get_http_client),
     auditor: Auditor = Depends(get_auditor),
+    r: Redis = Depends(get_redis),
+    settings: Settings = Depends(get_settings),
 ) -> ToolCallResponse | ApprovalPending:
     """Check a tool call, forward it to the real tool, and relay the answer.
 
     By the time this runs, get_current_agent has proved who is calling.
     The agent's identity comes ONLY from its key, never from the request body.
-    Every check runs BEFORE anything is sent to the tool.
+    Every check runs BEFORE anything is sent to the tool, cheapest first:
 
-    Audit: argument NAMES are logged, never their values (they may be
-    personal data; masking comes in Phase 9).
+        rate limit -> tool known? -> injection scan -> policy -> daily budget
+        -> forward -> scan reply for prompt injection -> mask -> answer
+
+    Audit: argument NAMES are logged, never their values (they may be personal data).
     """
     actor = _agent_actor(agent.name)
     argument_names = {"arguments": sorted(request.arguments)}
+
+    # Phase 8: per-agent rate limit. Only the FIRST refusal in a minute is
+    # logged, so a flood cannot flood the audit log too.
+    rate = hit_rate_limit(r, agent.name, settings.rate_limit_per_minute, time.time())
+    if not rate.allowed:
+        if rate.first_refusal:
+            auditor.record(actor, "tool_call.throttled", request.tool, "denied",
+                           {"reason": "rate limit", "limit_per_minute": rate.limit})
+        raise _too_many_requests("rate limit exceeded", rate.retry_after)
 
     tool = session.scalars(select(Tool).where(Tool.name == request.tool)).first()
     if tool is None or not tool.is_active or not tool.url:
         auditor.record(actor, "tool_call.denied", request.tool, "denied", {**argument_names, "reason": "tool not allowed"})
         raise HTTPException(status.HTTP_403_FORBIDDEN, "tool not allowed")
+
+    # Phase 9: arguments that look like path traversal, SQL or shell injection.
+    # Runs before the policy, so it also guards calls that would be parked for approval.
+    suspicious = scan_arguments(request.arguments)
+    if suspicious is not None:
+        auditor.record(actor, "tool_call.denied", tool.name, "denied", {**argument_names, "reason": suspicious})
+        raise HTTPException(status.HTTP_403_FORBIDDEN, suspicious)
 
     decision = check_policy(session, agent.name, tool.name, request.arguments)
     if decision.outcome == Outcome.NEEDS_APPROVAL:
@@ -235,6 +336,15 @@ def create_tool_call(
         auditor.record(actor, "tool_call.denied", tool.name, "denied", {**argument_names, "reason": decision.reason})
         raise HTTPException(status.HTTP_403_FORBIDDEN, decision.reason)
 
+    # Phase 8: daily budget. Spent only now, when the call is really going to
+    # the tool: denied calls do not use up an agent's budget.
+    budget = spend_daily_budget(r, agent.name, settings.daily_call_budget, time.time())
+    if not budget.allowed:
+        if budget.first_refusal:
+            auditor.record(actor, "tool_call.throttled", tool.name, "denied",
+                           {"reason": "daily budget", "budget_per_day": budget.limit})
+        raise _too_many_requests("daily call budget used up", budget.retry_after)
+
     # INTENT first, committed BEFORE the tool is called. The tool is outside
     # our database, so its effect cannot be rolled back. If we crash during the
     # call, this entry (with no "completed" after it) is the evidence.
@@ -248,24 +358,37 @@ def create_tool_call(
         _record_tool_result(auditor, actor, tool.name, intent_id, "error", error.status_code)
         raise HTTPException(error.status_code, error.message)
 
-    _record_tool_result(auditor, actor, tool.name, intent_id, "ok", status.HTTP_200_OK)
+    # Phase 9: a reply that tries to give the agent orders is withheld.
+    # The tool DID run (that cannot be undone); only its reply is not passed on.
+    flagged = scan_output(result)
+    if flagged is not None:
+        _record_tool_result(auditor, actor, tool.name, intent_id, "blocked", status.HTTP_200_OK, {"reason": flagged})
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"tool reply withheld: {flagged}")
+
+    # Phase 9: hide emails, card numbers, ... before the agent sees them.
+    masked_result, masked = mask_data(result)
+    _record_tool_result(auditor, actor, tool.name, intent_id, "ok", status.HTTP_200_OK,
+                        {"masked": masked} if masked else None)
     return ToolCallResponse(
         status="ok",
         agent_id=agent.name,
         tool=request.tool,
-        result=result,
+        result=masked_result,
+        masked=masked,
     )
 
 
-def _record_tool_result(auditor: Auditor, actor: str, tool: str, intent_id: int, outcome: str, status_code: int) -> None:
+def _record_tool_result(auditor: Auditor, actor: str, tool: str, intent_id: int, outcome: str,
+                        status_code: int, extra: dict | None = None) -> None:
     """Log how a forwarded call ended, linked to its intent entry.
 
     The tool has ALREADY acted, so failing the request now would not undo
     anything and might make the agent retry (a second refund). If this write
     fails we still answer the agent; the intent with no result shows the gap.
     """
+    details = {"intent_id": intent_id, "status_code": status_code, **(extra or {})}
     try:
-        auditor.record(actor, "tool_call.completed", tool, outcome, {"intent_id": intent_id, "status_code": status_code})
+        auditor.record(actor, "tool_call.completed", tool, outcome, details)
     except AuditError:
         logger.error("audit write failed after a tool call; intent %s has no result entry", intent_id)
 
@@ -297,12 +420,15 @@ def require_admin(
     authorization: str | None = Header(default=None),
     settings: Settings = Depends(get_settings),
     auditor: Auditor = Depends(get_auditor),
+    r: Redis = Depends(get_redis),
 ) -> None:
     """FastAPI dependency: let the request through only if it carries the admin key.
 
     Agents' keys do NOT work here: agents must never register or switch on
-    agents and tools themselves. Failed attempts are logged.
+    agents and tools themselves. Failed attempts are logged and counted
+    toward the same per-IP lock-out as agent logins.
     """
+    _refuse_if_locked_out(request, r, settings)
     sent_key = parse_bearer_token(authorization)
     # compare_digest takes the same time whether the first or the last
     # character differs, so response timing reveals nothing about the key.
@@ -310,7 +436,7 @@ def require_admin(
     if sent_key is None or not hmac.compare_digest(
         sent_key.encode("utf-8"), settings.admin_api_key.encode("utf-8")
     ):
-        auditor.record(UNKNOWN_ACTOR, "auth.failed", request.url.path, "failed", {"reason": "admin key required"})
+        _record_failed_auth(request, r, settings, auditor, "admin key required")
         raise _unauthorized()
 
 
@@ -647,7 +773,21 @@ def _finish(session: Session, auditor: Auditor, approval_id: int, new: ApprovalS
     session.commit()
 
 
-def _run_approved(session: Session, auditor: Auditor, approval: Approval, http_client: httpx.Client) -> None:
+def _budget_problem(r: Redis, settings: Settings, agent_name: str) -> str | None:
+    """Spend one unit of the agent's daily budget. None if fine, else why not.
+
+    Here a Redis outage becomes a "failed" approval instead of a 503: the
+    approval is already marked approved, and a 503 would leave it stuck there.
+    """
+    try:
+        budget = spend_daily_budget(r, agent_name, settings.daily_call_budget, time.time())
+    except LimitUnavailable:
+        return "rate limiter unavailable"
+    return None if budget.allowed else "daily call budget used up"
+
+
+def _run_approved(session: Session, auditor: Auditor, approval: Approval, http_client: httpx.Client,
+                  r: Redis, settings: Settings) -> None:
     """Run an approved call once and record executed or failed.
 
     No retries on failure: we cannot know whether the tool did the work
@@ -655,8 +795,8 @@ def _run_approved(session: Session, auditor: Auditor, approval: Approval, http_c
     A human looks at "failed" and decides what to do.
     """
     tool = _tool_if_still_allowed(session, approval)
-    if tool is None:
-        reason = "call is no longer allowed"
+    reason = "call is no longer allowed" if tool is None else _budget_problem(r, settings, approval.agent_name)
+    if reason is not None:
         _finish(session, auditor, approval.id, ApprovalStatus.FAILED, "failed", {"reason": reason}, error=reason)
         return
     try:
@@ -665,7 +805,18 @@ def _run_approved(session: Session, auditor: Auditor, approval: Approval, http_c
         _finish(session, auditor, approval.id, ApprovalStatus.FAILED, "error",
                 {"status_code": error.status_code}, error=error.message)
         return
-    _finish(session, auditor, approval.id, ApprovalStatus.EXECUTED, "ok", {"status_code": 200}, result=result)
+    # Phase 9: same reply checks as a direct call. The tool ran, so the status
+    # is "executed" either way; a suspicious reply is just not stored or shown.
+    flagged = scan_output(result)
+    if flagged is not None:
+        _finish(session, auditor, approval.id, ApprovalStatus.EXECUTED, "blocked",
+                {"status_code": 200, "reason": flagged}, error=f"tool reply withheld: {flagged}")
+        return
+    masked_result, masked = mask_data(result)
+    details: dict = {"status_code": 200}
+    if masked:
+        details["masked"] = masked
+    _finish(session, auditor, approval.id, ApprovalStatus.EXECUTED, "ok", details, result=masked_result)
 
 
 @app.get("/approvals", dependencies=[Depends(require_admin)])
@@ -690,6 +841,8 @@ def approve(
     session: Session = Depends(get_session),
     http_client: httpx.Client = Depends(get_http_client),
     auditor: Auditor = Depends(get_auditor),
+    r: Redis = Depends(get_redis),
+    settings: Settings = Depends(get_settings),
 ) -> ApprovalRead:
     """A human says yes: run the call now, once, and return what happened.
 
@@ -698,7 +851,7 @@ def approve(
     """
     _expire_overdue(session, auditor)
     approval = _decide(session, auditor, approval_id, ApprovalStatus.APPROVED, "approval.approve")
-    _run_approved(session, auditor, approval, http_client)
+    _run_approved(session, auditor, approval, http_client, r, settings)
     session.refresh(approval)
     return ApprovalRead.model_validate(approval)
 

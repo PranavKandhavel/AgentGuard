@@ -19,5 +19,19 @@ services:
       # the container being deleted and recreated.
       - pgdata:/var/lib/postgresql/data
 
+  # Phase 8: Redis keeps the rate-limit and budget counters (in memory, shared
+  # by every copy of AgentGuard, with automatic expiry).
+  redis:
+    image: redis:7.4
+    restart: unless-stopped
+    # --requirepass: without a password, anything that can reach the port can
+    # read or reset our counters (e.g. wipe an agent's budget).
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}"]
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redisdata:/data
+
 volumes:
   pgdata:
+  redisdata:
