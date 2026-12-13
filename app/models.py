@@ -46,10 +46,19 @@ class Tool(Base):
     # Where AgentGuard forwards calls for this tool. "" = no address yet, so it
     # can never be called. server_default fills "" into rows that already exist.
     url: Mapped[str] = mapped_column(String(500), default="", server_default="")
+    # Phase 10: HOW to talk to the tool at that url.
+    #   "http" -> our own simple format: POST the arguments as JSON (app/forwarder.py)
+    #   "mcp"  -> the MCP protocol; the tool's name here must equal its MCP name
+    # server_default "http": every tool registered before Phase 10 keeps working.
+    kind: Mapped[str] = mapped_column(String(16), default="http", server_default="http")
     is_active: Mapped[bool] = mapped_column(default=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+
+    # Postgres itself refuses any other kind, even from code that skips our schemas.
+    # (Same values as ToolKind in app/schemas.py.)
+    __table_args__ = (CheckConstraint("kind IN ('http', 'mcp')", name="ck_tools_kind"),)
 
 
 class Policy(Base):

@@ -23,6 +23,7 @@ from app.config import Settings, get_settings
 from app.db import get_session
 from app.forwarder import ForwardError, forward_call, get_http_client
 from app.injection import scan_arguments, scan_output
+from app.mcp_forwarder import Connector, forward_mcp_call, get_mcp_connector
 from app.limits import (
     MINUTE,
     LimitUnavailable,
@@ -283,6 +284,7 @@ def create_tool_call(
     agent: Agent = Depends(get_current_agent),
     session: Session = Depends(get_session),
     http_client: httpx.Client = Depends(get_http_client),
+    mcp_connector: Connector = Depends(get_mcp_connector),
     auditor: Auditor = Depends(get_auditor),
     r: Redis = Depends(get_redis),
     settings: Settings = Depends(get_settings),
@@ -294,7 +296,7 @@ def create_tool_call(
     Every check runs BEFORE anything is sent to the tool, cheapest first:
 
         rate limit -> tool known? -> injection scan -> policy -> daily budget
-        -> forward -> scan reply for prompt injection -> mask -> answer
+        -> forward (HTTP or MCP, by tool.kind) -> scan reply for prompt injection -> mask -> answer
 
     Audit: argument NAMES are logged, never their values (they may be personal data).
     """
@@ -353,7 +355,7 @@ def create_tool_call(
     intent_id = intent.id
 
     try:
-        result = forward_call(http_client, tool.url, request.arguments)
+        result = call_tool(tool, request.arguments, http_client, mcp_connector)
     except ForwardError as error:
         _record_tool_result(auditor, actor, tool.name, intent_id, "error", error.status_code)
         raise HTTPException(error.status_code, error.message)
@@ -376,6 +378,20 @@ def create_tool_call(
         result=masked_result,
         masked=masked,
     )
+
+
+def call_tool(tool: Tool, arguments: dict, http_client: httpx.Client, mcp_connector: Connector) -> object:
+    """Send the call to the tool the way its kind says. Raises ForwardError.
+
+    The ONLY place that knows tools come in kinds: every check before and
+    after this (policy, approval, scans, masking, audit) is the same for both.
+    """
+    if tool.kind == "mcp":
+        return forward_mcp_call(mcp_connector(tool.url), tool.name, arguments)
+    if tool.kind == "http":
+        return forward_call(http_client, tool.url, arguments)
+    # Unknown kind (the CHECK constraint should make this impossible): fail closed.
+    raise ForwardError(502, "tool has an unknown kind")
 
 
 def _record_tool_result(auditor: Auditor, actor: str, tool: str, intent_id: int, outcome: str,
@@ -513,9 +529,9 @@ def register_tool(
     auditor: Auditor = Depends(get_auditor),
 ) -> ToolRead:
     """Register a new tool. It starts inactive (deny by default)."""
-    tool = Tool(name=body.name, description=body.description, url=body.url)
+    tool = Tool(name=body.name, description=body.description, url=body.url, kind=body.kind)
     _insert_or_conflict(session, auditor, tool, "tool")
-    _commit_with_audit(session, auditor, "tool.register", body.name, {"url": body.url})
+    _commit_with_audit(session, auditor, "tool.register", body.name, {"url": body.url, "kind": body.kind})
     session.refresh(tool)
     return ToolRead.model_validate(tool)
 
@@ -787,7 +803,7 @@ def _budget_problem(r: Redis, settings: Settings, agent_name: str) -> str | None
 
 
 def _run_approved(session: Session, auditor: Auditor, approval: Approval, http_client: httpx.Client,
-                  r: Redis, settings: Settings) -> None:
+                  mcp_connector: Connector, r: Redis, settings: Settings) -> None:
     """Run an approved call once and record executed or failed.
 
     No retries on failure: we cannot know whether the tool did the work
@@ -800,7 +816,7 @@ def _run_approved(session: Session, auditor: Auditor, approval: Approval, http_c
         _finish(session, auditor, approval.id, ApprovalStatus.FAILED, "failed", {"reason": reason}, error=reason)
         return
     try:
-        result = forward_call(http_client, tool.url, approval.arguments)
+        result = call_tool(tool, approval.arguments, http_client, mcp_connector)
     except ForwardError as error:
         _finish(session, auditor, approval.id, ApprovalStatus.FAILED, "error",
                 {"status_code": error.status_code}, error=error.message)
@@ -840,6 +856,7 @@ def approve(
     approval_id: int,
     session: Session = Depends(get_session),
     http_client: httpx.Client = Depends(get_http_client),
+    mcp_connector: Connector = Depends(get_mcp_connector),
     auditor: Auditor = Depends(get_auditor),
     r: Redis = Depends(get_redis),
     settings: Settings = Depends(get_settings),
@@ -851,7 +868,7 @@ def approve(
     """
     _expire_overdue(session, auditor)
     approval = _decide(session, auditor, approval_id, ApprovalStatus.APPROVED, "approval.approve")
-    _run_approved(session, auditor, approval, http_client, r, settings)
+    _run_approved(session, auditor, approval, http_client, mcp_connector, r, settings)
     session.refresh(approval)
     return ApprovalRead.model_validate(approval)
 

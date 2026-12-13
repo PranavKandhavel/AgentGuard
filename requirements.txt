@@ -30,3 +30,8 @@ pyjwt==2.15.1
 
 # Redis client (Phase 8): talks to Redis, where rate-limit and budget counters live
 redis==8.1.0
+
+# MCP SDK (Phase 10): the official Model Context Protocol library. AgentGuard uses its
+# Client to talk to MCP tool servers; the fake notes tool uses its MCPServer.
+# Hand-writing the protocol (handshake, sessions, streamed replies) invites bugs.
+mcp==2.3.0

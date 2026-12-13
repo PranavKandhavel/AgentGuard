@@ -5,7 +5,7 @@ If the data does not match, FastAPI replies 422 and our code never runs.
 """
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -99,6 +99,10 @@ class AgentCreated(AgentRead):
     api_key: str
 
 
+# Phase 10: how AgentGuard talks to a tool. Literal = only these exact strings.
+ToolKind = Literal["http", "mcp"]
+
+
 class ToolCreate(BaseModel):
     """Body of POST /tools."""
 
@@ -108,6 +112,8 @@ class ToolCreate(BaseModel):
     description: str = Field(default="", max_length=500)
     # Optional at registration, but a tool without a url cannot be activated.
     url: str = Field(default="", max_length=500)
+    # Phase 10: "http" (our own format) or "mcp". Anything else -> 422.
+    kind: ToolKind = "http"
 
     @field_validator("name")
     @classmethod
@@ -132,6 +138,7 @@ class ToolRead(BaseModel):
     name: str
     description: str
     url: str
+    kind: str
     is_active: bool
     created_at: datetime
 
