@@ -11,6 +11,7 @@ This puts a **demo** online. It runs fake tools and fake data, like everything e
 | AgentGuard API (FastAPI) | Render Web Service, Docker (free) | Express backend on Render |
 | Dashboard (React) | Render Static Site, **or** Vercel | React frontend on Vercel |
 | Fake tools | inside the API container (`RUN_FAKE_TOOLS=true`) | (nothing) |
+| Fake demo agents | inside the API container (`RUN_DEMO_TRAFFIC=true`) | (nothing) |
 
 The browser only ever talks to the dashboard's address. A **rewrite rule**
 passes `/api/...` on to the API, the same job the Vite proxy did in
@@ -42,7 +43,22 @@ Do Option A steps 1–5 for the API (you can delete `agentguard-console`), then:
 3. If your API address differs, edit the destination in `dashboard/vercel.json`.
 4. Deploy, open the Vercel URL, and log in with the admin key.
 
-## Put some approvals on screen
+## Live traffic on the hosted demo
+
+With `RUN_DEMO_TRAFFIC=true` (already in `render.yaml`), four fake agents
+start inside the API container, so the **Live** tab is busy within seconds
+of the service waking up. If you created the Blueprint **before** this
+setting existed, add it by hand: `agentguard-api` → **Environment** → add
+`RUN_DEMO_TRAFFIC` = `true` → save (Render redeploys).
+
+- Memory: about 230 MB in total, measured locally (the free plan has 512 MB).
+- The bots run only while the service is awake. When nobody visits, Render
+  puts it to sleep and the traffic stops too. That is fine, because nobody is watching.
+- The audit log grows by roughly 1,500 entries per awake hour. The free
+  Postgres has room for a lot of that, but "Verify chain" recomputes every
+  entry, so it slows down slowly over weeks. A fresh database resets it.
+
+## Put some approvals on screen yourself
 
 The demo scripts can drive the hosted copy. On your laptop (PowerShell):
 

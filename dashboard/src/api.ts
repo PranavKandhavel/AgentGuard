@@ -68,3 +68,20 @@ export function reject(adminKey: string, id: number): Promise<Approval> {
 export function verifyAudit(adminKey: string): Promise<AuditCheck> {
   return request<AuditCheck>('/audit/verify', adminKey)
 }
+
+// One audit log entry (AuditRead in app/schemas.py). The Live tab is built from these.
+export type AuditEntry = {
+  id: number
+  created_at: string
+  actor: string   // "agent:support_bot_ab12", "admin", "system", "unknown"
+  action: string  // "tool_call.denied", "tool_call.completed", ...
+  target: string  // usually the tool name: chosen by the AGENT, so untrusted text
+  outcome: string
+  details: Record<string, unknown>
+}
+
+// Newest `limit` entries; with afterId, only the entries NEWER than it (live polling).
+export function listAudit(adminKey: string, afterId?: number, limit = 500): Promise<AuditEntry[]> {
+  const after = afterId === undefined ? '' : `&after_id=${afterId}`
+  return request<AuditEntry[]>(`/audit?limit=${limit}${after}`, adminKey)
+}

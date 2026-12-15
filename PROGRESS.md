@@ -19,6 +19,7 @@ Checkpoint 3 written: docs/checkpoint-3.md (Phases 7-9, with 22 interview questi
 - [x] CI steps simulated in a clean Linux container (python:3.12, fresh Postgres + Redis, no .env): migrations OK, 462 passed, attack report OK
 - [x] UI redesign (2026-12-15): dark console, animated cursor (Cursor.tsx: rAF + refs, off on touch / reduced motion), pipeline login, countdown cards (fractionLeft + 4 tests). Real-browser check: XSS probe shown as text, 0 alert boxes
 - [x] Host-ready: render.yaml (Blueprint: Postgres, Key Value, API via Docker, static dashboard), dashboard/vercel.json, deploy/start.sh ($PORT, RUN_FAKE_TOOLS), postgres:// URL fix in config (+4 tests), demo scripts take AGENTGUARD_URL / ADMIN_API_KEY. Rehearsed as Render runs it, locally. Guide: docs/hosting.md
+- [x] Stronger demo (free, no LLM): fake_tools/traffic.py (4 bots: support, hacker, nosy, flood), Live tab (feed, stacked chart with capped scale, per-agent stopped share, top reasons), GET /audit?after_id= (+5 tests), feed.ts (+13 tests), RUN_DEMO_TRAFFIC in start.sh/render.yaml. 471 backend + 29 dashboard tests pass
 - [ ] After I push: glance at the GitHub Actions tab (should be green)
 - [ ] Optional: deploy with Render Blueprint (docs/hosting.md)
 - [ ] Optional self-study questions in docs/phase-12.md

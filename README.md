@@ -16,10 +16,16 @@ Every tool call is authenticated, checked against policy, then **allowed,
 blocked, throttled, or held for human approval**, and logged. Agents never
 get a direct route or credentials to the tools.
 
-![AgentGuard console: pending approvals](docs/images/console.png)
+![AgentGuard Live tab: every decision as it happens](docs/images/live.png)
 
-<details><summary>Login screen and history</summary>
+The demo runs four fake agents nonstop (`fake_tools/traffic.py`): a
+well-behaved support bot, a compromised bot trying injections and forged
+tokens, a nosy bot probing tools it has no rule for, and a buggy bot that
+floods. The Live tab streams what AgentGuard does with each call.
 
+<details><summary>Pending approvals, login and history</summary>
+
+![Pending approvals](docs/images/console.png)
 ![Login](docs/images/login.png)
 ![History](docs/images/history.png)
 
@@ -33,9 +39,9 @@ All numbers below come from scripts in this repo and can be re-run.
 
 | Suite | Count | Result |
 |---|---|---|
-| Backend (pytest, real Postgres + Redis) | 466 | ✅ all pass |
+| Backend (pytest, real Postgres + Redis) | 471 | ✅ all pass |
 | of which: attack suite (`tests/test_attacks.py`) | 34 | ✅ all pass |
-| Dashboard (Vitest) | 16 | ✅ all pass |
+| Dashboard (Vitest) | 29 | ✅ all pass |
 
 CI (GitHub Actions) runs all of them on every push, plus the database
 migrations on an empty database and a type-checked dashboard build.
@@ -127,7 +133,7 @@ tools usually take far longer than 41 ms, so the relative overhead is smaller.
 | 8 | Redis: per-agent rate limit, daily budget, per-IP lock-out after failed logins; fails closed if Redis is down |
 | 9 | Masks emails, phones and cards in replies; scans arguments (path/SQL/shell) and replies (prompt injection) |
 | 10 | MCP tools through the same checks (official MCP Python SDK) |
-| 11 | React + TypeScript dashboard: pending approvals, approve/reject, history, audit badge. Dark console UI with an animated cursor (off on touch screens and for reduced motion) |
+| 11 | React + TypeScript dashboard: live decision feed with chart, pending approvals, approve/reject, history, audit badge. Dark console UI with an animated cursor (off on touch screens and for reduced motion) |
 | 12 | Attack suite, benchmark, CI, Docker deployment, Render/Vercel hosting config |
 
 ## Run it
@@ -153,8 +159,10 @@ uvicorn app.main:app --port 8000             # AgentGuard
 cd dashboard; npm install; npm run dev       # dashboard, http://127.0.0.1:5173
 ```
 
-Then `python scripts/demo_dashboard.py` parks three calls for approval. Open
-the dashboard, log in with `ADMIN_API_KEY` from `.env`, and decide.
+Then start the fake agents with `python -m fake_tools.traffic`, open the
+dashboard, and log in with `ADMIN_API_KEY` from `.env`. **Live** shows every
+decision, and **Pending** fills with calls waiting for you to approve or reject.
+(`python scripts/demo_dashboard.py` parks just three calls, including an XSS probe.)
 
 ### The whole stack in Docker
 

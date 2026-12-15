@@ -910,9 +910,18 @@ def read_own_approval(
 @app.get("/audit", dependencies=[Depends(require_admin)])
 def read_audit_log(
     limit: int = Query(default=100, ge=1, le=1000),
+    after_id: int | None = Query(default=None, ge=0),
     session: Session = Depends(get_session),
 ) -> list[AuditRead]:
-    """The newest `limit` entries, shown oldest first."""
+    """The newest `limit` entries, shown oldest first.
+
+    after_id (live feed): only entries NEWER than that id, the oldest of them
+    first. The dashboard polls with the last id it has, so each poll carries
+    just the new entries instead of the same hundreds again.
+    """
+    if after_id is not None:
+        query = select(AuditLog).where(AuditLog.id > after_id).order_by(AuditLog.id).limit(limit)
+        return [AuditRead.model_validate(r) for r in session.scalars(query).all()]
     rows = session.scalars(select(AuditLog).order_by(AuditLog.id.desc()).limit(limit)).all()
     return [AuditRead.model_validate(r) for r in reversed(rows)]
 

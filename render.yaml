@@ -31,3 +31,5 @@ services:
         generateValue: true
       - key: RUN_FAKE_TOOLS
         value: "true"
+      - key: RUN_DEMO_TRAFFIC
+        value: "true"
