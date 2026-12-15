@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState } from 'react'
 import { ApiError, approve, listApprovals, reject, type Approval } from './api'
-import { asText, timeLeft } from './time'
+import { asText, fractionLeft, timeLeft } from './time'
 
 type Props = {
   adminKey: string
   onUnauthorized: () => void
 }
+
+type Notice = { kind: 'ok' | 'warn' | 'bad'; text: string }
 
 const REFRESH_MS = 5000 // reload the list every 5 s, so new requests show up by themselves
 
@@ -13,7 +15,7 @@ const REFRESH_MS = 5000 // reload the list every 5 s, so new requests show up by
 export function PendingApprovals({ adminKey, onUnauthorized }: Props) {
   const [approvals, setApprovals] = useState<Approval[]>([])
   const [error, setError] = useState<string | null>(null)
-  const [message, setMessage] = useState<string | null>(null)
+  const [notice, setNotice] = useState<Notice | null>(null)
   // The id whose button was just clicked. While set, ALL buttons are disabled:
   // one decision at a time, and no double clicks.
   const [busyId, setBusyId] = useState<number | null>(null)
@@ -49,20 +51,22 @@ export function PendingApprovals({ adminKey, onUnauthorized }: Props) {
 
   async function decide(approval: Approval, choice: 'approve' | 'reject') {
     setBusyId(approval.id)
-    setMessage(null)
+    setNotice(null)
     try {
       if (choice === 'approve') {
         // Waits while AgentGuard RUNS the tool (up to its 5 s timeout).
         const done = await approve(adminKey, approval.id)
-        setMessage(`#${done.id} ${done.status}` + (done.error ? `: ${done.error}` : `. Result: ${asText(done.result)}`))
+        setNotice(done.error
+          ? { kind: 'bad', text: `#${done.id} ${done.status}: ${done.error}` }
+          : { kind: 'ok', text: `#${done.id} executed. Result: ${asText(done.result)}` })
       } else {
         const done = await reject(adminKey, approval.id)
-        setMessage(`#${done.id} rejected. The call never ran.`)
+        setNotice({ kind: 'warn', text: `#${done.id} rejected. The call never ran.` })
       }
     } catch (e) {
       // 409: someone else decided first, or it expired. The backend already
       // made sure the tool did not run twice; we only explain what happened.
-      if (e instanceof ApiError && e.status === 409) setMessage(`#${approval.id}: ${e.message}`)
+      if (e instanceof ApiError && e.status === 409) setNotice({ kind: 'warn', text: `#${approval.id}: ${e.message}` })
       else showError(e)
     } finally {
       setBusyId(null)
@@ -70,42 +74,64 @@ export function PendingApprovals({ adminKey, onUnauthorized }: Props) {
     }
   }
 
+  const agents = new Set(approvals.map((a) => a.agent_name)).size
+  const soonest = approvals.length
+    ? timeLeft(approvals.reduce((a, b) => (a.expires_at < b.expires_at ? a : b)).expires_at, now)
+    : '-'
+
   return (
     <section>
-      <h2>Pending approvals ({approvals.length})</h2>
-      {error && <p className="error">{error}</p>}
-      {message && <p className="message">{message}</p>}
+      <div className="stats">
+        <div className="stat glow-card"><span>Awaiting decision</span><b className="amber">{approvals.length}</b></div>
+        <div className="stat glow-card"><span>Agents waiting</span><b>{agents}</b></div>
+        <div className="stat glow-card"><span>Next expiry</span><b className="mono">{soonest}</b></div>
+        <div className="stat glow-card"><span>Auto refresh</span><b className="mono"><i className="spinner" />5s</b></div>
+      </div>
+
+      {error && <p className="error" role="alert">{error}</p>}
+      {/* Messages are plain text in {...}: React escapes them like everything else. */}
+      {notice && <p className={`notice ${notice.kind}`} role="status">{notice.text}</p>}
+
       {approvals.length === 0 ? (
-        <p className="empty">Nothing is waiting for a decision.</p>
+        <div className="empty glow-card">
+          <div className="radar" aria-hidden="true" />
+          <p>All clear. No tool calls are waiting for a human.</p>
+        </div>
       ) : (
-        <table>
-          <thead>
-            <tr><th>#</th><th>Agent</th><th>Tool</th><th>Arguments</th><th>Time left</th><th></th></tr>
-          </thead>
-          <tbody>
-            {/* key= tells React which row is which, so it updates the right one. */}
-            {approvals.map((a) => (
-              <tr key={a.id}>
-                <td>{a.id}</td>
-                <td>{a.agent_name}</td>
-                <td><code>{a.tool_name}</code></td>
+        <div className="cards">
+          {approvals.map((a) => {
+            const left = fractionLeft(a.created_at, a.expires_at, now)
+            return (
+              // key= tells React which card is which, so it updates the right one.
+              <article key={a.id} className={`card glow-card ${busyId === a.id ? 'busy' : ''}`}>
+                <div className="card-head">
+                  <span className="id">#{a.id}</span>
+                  <span className="route">
+                    <span className="agent">{a.agent_name}</span>
+                    <span className="arrow">→</span>
+                    <code className="tool">{a.tool_name}</code>
+                  </span>
+                  <span className={`countdown ${left < 0.2 ? 'urgent' : ''}`}>{timeLeft(a.expires_at, now)}</span>
+                </div>
+                <div className="timer"><div className="timer-fill" style={{ width: `${left * 100}%` }} /></div>
                 {/* Agent-chosen text, shown with {...}: React ESCAPES it, so
                     "<script>" appears as characters and never runs (no XSS).
                     Never use dangerouslySetInnerHTML here. */}
-                <td><pre>{asText(a.arguments)}</pre></td>
-                <td>{timeLeft(a.expires_at, now)}</td>
-                <td className="actions">
-                  <button className="approve" disabled={busyId !== null} onClick={() => decide(a, 'approve')}>
-                    {busyId === a.id ? 'Working...' : 'Approve'}
+                <pre className="args">{asText(a.arguments)}</pre>
+                <div className="actions">
+                  <button className="approve magnetic" data-cursor="approve" disabled={busyId !== null}
+                    onClick={() => decide(a, 'approve')}>
+                    {busyId === a.id ? 'Running…' : 'Approve'}
                   </button>
-                  <button className="reject" disabled={busyId !== null} onClick={() => decide(a, 'reject')}>
+                  <button className="reject magnetic" data-cursor="reject" disabled={busyId !== null}
+                    onClick={() => decide(a, 'reject')}>
                     Reject
                   </button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+                </div>
+              </article>
+            )
+          })}
+        </div>
       )}
     </section>
   )

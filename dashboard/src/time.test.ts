@@ -1,6 +1,6 @@
 // Tests for time.ts. Run: npm test   (Vitest: like pytest, for JavaScript)
 import { describe, expect, it } from 'vitest'
-import { asText, timeLeft } from './time'
+import { asText, fractionLeft, timeLeft } from './time'
 
 // A fixed "now", so the tests give the same answer every time they run.
 const NOW = new Date('2026-12-13T10:00:00Z')
@@ -33,6 +33,23 @@ describe('timeLeft (your function)', () => {
   })
   it('says unknown for garbage', () => {
     expect(timeLeft('not a time', NOW)).toBe('unknown')
+  })
+})
+
+describe('fractionLeft (countdown bar)', () => {
+  const CREATED = '2026-12-13T09:55:00Z' // 5 minutes before NOW
+  it('is 0.5 halfway through the window', () => {
+    expect(fractionLeft(CREATED, '2026-12-13T10:05:00Z', NOW)).toBe(0.5)
+  })
+  it('is 0 once expired, never negative', () => {
+    expect(fractionLeft(CREATED, '2026-12-13T09:59:00Z', NOW)).toBe(0)
+  })
+  it('is at most 1, even if the clocks disagree', () => {
+    expect(fractionLeft('2026-12-13T10:01:00Z', '2026-12-13T10:06:00Z', NOW)).toBe(1)
+  })
+  it('is 0 for garbage or an empty window', () => {
+    expect(fractionLeft('nonsense', '2026-12-13T10:05:00Z', NOW)).toBe(0)
+    expect(fractionLeft(CREATED, CREATED, NOW)).toBe(0)
   })
 })
 

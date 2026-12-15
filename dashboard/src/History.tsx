@@ -22,29 +22,39 @@ export function History({ adminKey, onUnauthorized }: Props) {
       })
   }, [adminKey, onUnauthorized])
 
+  const count = (status: Approval['status']) => approvals.filter((a) => a.status === status).length
+
   return (
     <section>
-      <h2>History ({approvals.length})</h2>
-      {error && <p className="error">{error}</p>}
-      <table>
-        <thead>
-          <tr><th>#</th><th>Agent</th><th>Tool</th><th>Arguments</th><th>Status</th><th>Decided</th><th>Result / error</th></tr>
-        </thead>
-        <tbody>
-          {approvals.map((a) => (
-            <tr key={a.id}>
-              <td>{a.id}</td>
-              <td>{a.agent_name}</td>
-              <td><code>{a.tool_name}</code></td>
-              <td><pre>{asText(a.arguments)}</pre></td>
-              <td><span className={`status ${a.status}`}>{a.status}</span></td>
-              <td>{formatTime(a.decided_at)}</td>
-              {/* The result was already masked by AgentGuard (Phase 9). */}
-              <td><pre>{a.error ?? asText(a.result)}</pre></td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <div className="stats">
+        <div className="stat glow-card"><span>Executed</span><b className="green">{count('executed')}</b></div>
+        <div className="stat glow-card"><span>Rejected</span><b className="red">{count('rejected')}</b></div>
+        <div className="stat glow-card"><span>Expired</span><b className="amber">{count('expired')}</b></div>
+        <div className="stat glow-card"><span>Failed</span><b className="red">{count('failed')}</b></div>
+      </div>
+      {error && <p className="error" role="alert">{error}</p>}
+      <div className="table-wrap glow-card">
+        <table>
+          <thead>
+            <tr><th>#</th><th>Agent</th><th>Tool</th><th>Arguments</th><th>Status</th><th>Decided</th><th>Result / error</th></tr>
+          </thead>
+          <tbody>
+            {approvals.map((a) => (
+              <tr key={a.id}>
+                <td className="id">{a.id}</td>
+                <td>{a.agent_name}</td>
+                <td><code className="tool">{a.tool_name}</code></td>
+                <td><pre>{asText(a.arguments)}</pre></td>
+                <td><span className={`status ${a.status}`}>{a.status}</span></td>
+                <td className="mono dim">{formatTime(a.decided_at)}</td>
+                {/* The result was already masked by AgentGuard (Phase 9). */}
+                <td><pre>{a.error ?? asText(a.result)}</pre></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {approvals.length === 0 && !error && <p className="dim pad">No decisions yet.</p>}
+      </div>
     </section>
   )
 }

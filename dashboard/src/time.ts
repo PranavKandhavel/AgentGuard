@@ -30,6 +30,18 @@ export function timeLeft(expiresAt: string, now: Date): string {
   return `${minutes}m ${seconds}s`
 }
 
+/**
+ * How much of an approval's time window is left, from 1 (just created) to 0 (expired).
+ * Drives the draining countdown bar. Bad or odd input -> 0 (show it as used up).
+ */
+export function fractionLeft(createdAt: string, expiresAt: string, now: Date): number {
+  const start = new Date(createdAt).getTime()
+  const end = new Date(expiresAt).getTime()
+  if (Number.isNaN(start) || Number.isNaN(end) || end <= start) return 0
+  const left = (end - now.getTime()) / (end - start)
+  return Math.min(1, Math.max(0, left)) // clamp into 0..1
+}
+
 /** "2026-12-13T06:50:44Z" -> the local date and time, e.g. "13/12/2026, 12:20:44". */
 export function formatTime(iso: string | null): string {
   return iso ? new Date(iso).toLocaleString() : '-'

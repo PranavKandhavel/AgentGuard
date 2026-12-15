@@ -24,21 +24,22 @@ export function AuditBadge({ adminKey }: Props) {
     run()
   }, [run])
 
-  let text = 'Audit: checking...'
+  let text = 'Verifying chain…'
   let className = 'badge'
   if (failed) {
-    text = 'Audit: could not check'
+    text = 'Audit unreachable'
     className += ' bad'
   } else if (check?.intact) {
-    text = `Audit chain intact (${check.entries})`
+    text = `Chain intact · ${check.entries}`
     className += ' good'
   } else if (check) {
-    text = `AUDIT BROKEN at entry ${check.first_bad_id ?? '?'}`
+    text = `TAMPERED at #${check.first_bad_id ?? '?'}`
     className += ' bad'
   }
 
   return (
-    <button className={className} onClick={run} title="Click to check again">
+    <button className={className} onClick={run} title="Recompute the audit hash chain">
+      <i className="badge-dot" />
       {text}
     </button>
   )
