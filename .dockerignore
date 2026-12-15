@@ -1,0 +1,17 @@
+# Files Docker must NOT copy into the image.
+# .env above all: secrets come in at run time (env_file in docker-compose.yml),
+# never baked into an image that could be pushed or shared.
+.env
+.git
+.venv
+.pytest_cache
+**/__pycache__
+**/*.pyc
+.github
+.claude
+claude.md
+CLAUDE.md
+dashboard
+docs
+tests
+scripts

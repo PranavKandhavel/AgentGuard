@@ -5,7 +5,21 @@ Secrets (like the database password) live only in .env, never in code.
 
 from functools import lru_cache
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Our database driver is psycopg (version 3). Hosts like Render and Neon hand
+# out URLs that start with "postgres://" or "postgresql://", which SQLAlchemy
+# would try to open with a DIFFERENT driver (psycopg2) that is not installed.
+DRIVER_PREFIX = "postgresql+psycopg://"
+
+
+def use_psycopg_driver(url: str) -> str:
+    """'postgres://u:p@host/db' -> 'postgresql+psycopg://u:p@host/db'. Other URLs unchanged."""
+    for prefix in ("postgres://", "postgresql://"):
+        if url.startswith(prefix):
+            return DRIVER_PREFIX + url[len(prefix):]
+    return url
 
 
 class Settings(BaseSettings):
@@ -33,6 +47,11 @@ class Settings(BaseSettings):
     rate_limit_per_minute: int = 60     # tool calls per agent per minute
     daily_call_budget: int = 1000       # forwarded tool calls per agent per day (UTC)
     failed_auth_per_minute: int = 10    # failed logins per IP address per minute
+
+    @field_validator("database_url")
+    @classmethod
+    def _fix_driver(cls, value: str) -> str:
+        return use_psycopg_driver(value)
 
 
 @lru_cache

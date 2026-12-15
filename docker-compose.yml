@@ -1,4 +1,7 @@
-# Containers AgentGuard needs. Start: docker compose up -d   Stop: docker compose down
+# Containers AgentGuard needs.
+#   Databases only (normal development):  docker compose up -d
+#   The WHOLE stack (Phase 12):           docker compose --profile app up -d --build
+#   Stop:                                 docker compose --profile app down
 # Values like ${POSTGRES_USER} are read from the .env file (never committed).
 
 services:
@@ -18,6 +21,12 @@ services:
       # Data lives in a named volume, outside the container, so it survives
       # the container being deleted and recreated.
       - pgdata:/var/lib/postgresql/data
+    # Phase 12: a "ready?" check, so the app container waits for Postgres.
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "${POSTGRES_USER}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
 
   # Phase 8: Redis keeps the rate-limit and budget counters (in memory, shared
   # by every copy of AgentGuard, with automatic expiry).
@@ -27,10 +36,66 @@ services:
     # --requirepass: without a password, anything that can reach the port can
     # read or reset our counters (e.g. wipe an agent's budget).
     command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}"]
+    environment:
+      # redis-cli reads its password from this variable (used by the healthcheck).
+      REDISCLI_AUTH: ${REDIS_PASSWORD}
     ports:
       - "127.0.0.1:6379:6379"
     volumes:
       - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # ---- Phase 12: the app itself. Only started with --profile app. ----
+
+  app:
+    build: .
+    image: agentguard:local
+    profiles: ["app"]
+    restart: unless-stopped
+    # Secrets come from .env at RUN time; they are never inside the image.
+    env_file: .env
+    environment:
+      # Inside Docker, the databases are reached by service name, not 127.0.0.1.
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+    depends_on:
+      db: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    ports:
+      - "127.0.0.1:${APP_PORT:-8000}:8000"
+
+  # The fake tools run as "sidecars": network_mode "service:app" puts them in
+  # the app container's network, so for AgentGuard they are at 127.0.0.1:8001
+  # and :8002, exactly as in development (the tool url allowlist only accepts
+  # 127.0.0.1 / localhost). They publish no ports: agents cannot reach them
+  # directly, only through AgentGuard.
+  orders_tool:
+    image: agentguard:local
+    profiles: ["app"]
+    restart: unless-stopped
+    network_mode: "service:app"
+    depends_on: [app]
+    command: ["uvicorn", "fake_tools.orders:app", "--host", "127.0.0.1", "--port", "8001"]
+
+  notes_tool:
+    image: agentguard:local
+    profiles: ["app"]
+    restart: unless-stopped
+    network_mode: "service:app"
+    depends_on: [app]
+    command: ["python", "-m", "fake_tools.notes_mcp"]
+
+  dashboard:
+    build: ./dashboard
+    profiles: ["app"]
+    restart: unless-stopped
+    depends_on: [app]
+    ports:
+      - "127.0.0.1:${DASHBOARD_PORT:-8080}:80"
 
 volumes:
   pgdata:

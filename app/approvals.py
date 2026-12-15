@@ -1,4 +1,4 @@
-"""The approval state machine: which status changes are legal.
+r"""The approval state machine: which status changes are legal.
 
 This file knows nothing about HTTP or the database. It only answers:
     "may an approval go from status A to status B?"

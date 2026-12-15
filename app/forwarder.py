@@ -4,7 +4,7 @@ This file knows nothing about agents, policy or the database. It only does:
     send arguments to a url -> return the tool's JSON, or raise ForwardError.
 """
 
-from collections.abc import Iterator
+from functools import lru_cache
 from typing import Any
 
 import httpx
@@ -28,16 +28,28 @@ class ForwardError(Exception):
         self.message = message
 
 
-def get_http_client() -> Iterator[httpx.Client]:
-    """FastAPI dependency: one HTTP client per request, always closed afterwards.
+@lru_cache
+def _shared_http_client() -> httpx.Client:
+    """ONE client for the whole app, made on first use and then reused.
+
+    Phase 12 benchmark finding: we used to make a new client per request.
+    Building one loads the TLS certificate store, which cost about 150 ms on
+    Windows, and FastAPI built it even for calls that were then BLOCKED.
+    A shared client also keeps connections to tools open (connection pooling).
+    httpx.Client is safe to use from several threads at once.
+    """
+    # follow_redirects=False: a tool must not bounce us to some other address
+    # (that would sneak around the url check done at registration).
+    return httpx.Client(timeout=TOOL_TIMEOUT_SECONDS, follow_redirects=False)
+
+
+def get_http_client() -> httpx.Client:
+    """FastAPI dependency: the shared HTTP client.
 
     Tests swap this out for a client with a fake transport, so they never
     need a real tool server running.
     """
-    # follow_redirects=False: a tool must not bounce us to some other address
-    # (that would sneak around the url check done at registration).
-    with httpx.Client(timeout=TOOL_TIMEOUT_SECONDS, follow_redirects=False) as client:
-        yield client
+    return _shared_http_client()
 
 
 def forward_call(client: httpx.Client, url: str, arguments: dict[str, Any]) -> Any:

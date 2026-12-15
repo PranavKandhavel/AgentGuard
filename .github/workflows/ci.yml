@@ -1,0 +1,84 @@
+# CI: GitHub runs this on every push and pull request. A red X on a commit
+# means a test failed. Everything here uses FAKE secrets: the real .env is
+# never in Git, and CI needs no secrets at all.
+
+name: CI
+
+on:
+  push:
+  pull_request:
+
+# Read-only token: this workflow only reads the code, it never writes to the repo.
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    # Throwaway Postgres and Redis containers, only for this run.
+    services:
+      db:
+        image: postgres:17
+        env:
+          POSTGRES_USER: agentguard
+          POSTGRES_PASSWORD: ci_only_password
+          POSTGRES_DB: agentguard
+        ports: ["5432:5432"]
+        # Wait until Postgres accepts connections before the steps start.
+        options: >-
+          --health-cmd "pg_isready -U agentguard"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        # GitHub service containers cannot pass a start command, so this
+        # Redis has no password. Acceptable here: it lives for one run and
+        # only this job can reach it. Locally and in Docker it has a password.
+        image: redis:7.4
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+
+    # Fake values, the same shape as .env.example.
+    env:
+      DATABASE_URL: postgresql+psycopg://agentguard:ci_only_password@127.0.0.1:5432/agentguard
+      REDIS_URL: redis://127.0.0.1:6379/0
+      ADMIN_API_KEY: ci_only_admin_key
+      JWT_SECRET: ci_only_jwt_secret_at_least_32_characters
+      AUDIT_KEY: ci_only_audit_key_at_least_32_characters
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      # Proves the migrations build the whole schema on an EMPTY database.
+      - name: Apply migrations
+        run: alembic upgrade head
+      - name: Run all tests
+        run: pytest -q
+      - name: Attack report
+        run: python scripts/attack_report.py
+
+  dashboard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: dashboard
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+      # npm ci = install EXACTLY what package-lock.json says (no surprises).
+      - run: npm ci
+      - run: npm test
+      # tsc -b (type check) + vite build: catches type errors the tests miss.
+      - run: npm run build

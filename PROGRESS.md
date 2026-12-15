@@ -2,8 +2,58 @@
 
 ## Current phase
 Phases 8 + 9 built by Claude at my request (2026-12-12); I study them before Phase 10.
-Next: Phase 10 (MCP support), only after the owed study + quizzes for 7, 8, 9.
+Quizzes for 7, 8, 9 passed (2026-12-12). Own functions and study done. Phases 7-9 complete.
+Phase 10 (MCP support) complete 2026-12-13. Phase 10 Step 4 (AgentGuard as MCP server) postponed.
+Phase 11 (Dashboard) complete 2026-12-15 (finished by Claude at my request; quizzes skipped from Phase 11 on).
+Phase 12 (Evaluation and deployment) complete 2026-12-15 (built by Claude at my request, no quiz).
+ALL 12 PHASES COMPLETE. Open items: Phase 10 Step 4 (AgentGuard as MCP server) postponed; "Not built yet" list in README.
 Checkpoint 3 written: docs/checkpoint-3.md (Phases 7-9, with 22 interview questions + answers).
+
+## Phase 12 checklist (complete. Done when: results are in the README -> met 2026-12-15)
+- [x] Attack suite tests/test_attacks.py: 28/28 attacks blocked + 6 known gaps; scripts/attack_report.py -> docs/attack-results.md
+- [x] Found while testing: fixed one-minute windows let ~2x the guesses through at a minute boundary (documented as a gap; limit tests use a frozen clock)
+- [x] Benchmark scripts/benchmark.py (p50/p95, own percentile function): found a new httpx.Client per request (283 ms p50) -> shared client, now +41 ms p50 / 53 ms p95
+- [x] CI .github/workflows/ci.yml: migrations on an empty DB, 462 pytest, attack report, dashboard test + build (fake secrets only)
+- [x] Docker: Dockerfile (non-root, migrations on start), dashboard nginx image with CSP, compose profile "app" with sidecar fake tools; tested end to end
+- [x] README.md with results; docs/phase-12.md
+- [x] CI steps simulated in a clean Linux container (python:3.12, fresh Postgres + Redis, no .env): migrations OK, 462 passed, attack report OK
+- [x] UI redesign (2026-12-15): dark console, animated cursor (Cursor.tsx: rAF + refs, off on touch / reduced motion), pipeline login, countdown cards (fractionLeft + 4 tests). Real-browser check: XSS probe shown as text, 0 alert boxes
+- [x] Host-ready: render.yaml (Blueprint: Postgres, Key Value, API via Docker, static dashboard), dashboard/vercel.json, deploy/start.sh ($PORT, RUN_FAKE_TOOLS), postgres:// URL fix in config (+4 tests), demo scripts take AGENTGUARD_URL / ADMIN_API_KEY. Rehearsed as Render runs it, locally. Guide: docs/hosting.md
+- [ ] After I push: glance at the GitHub Actions tab (should be green)
+- [ ] Optional: deploy with Render Blueprint (docs/hosting.md)
+- [ ] Optional self-study questions in docs/phase-12.md
+
+## Phase 11 checklist (complete. Done when: approvals work in the UI -> met 2026-12-15)
+- [x] Step 0: learned frontend = API client, React components/state/effects, CORS vs same-origin, XSS
+- [x] dashboard/: Vite 8 + React 19 + TypeScript, exact pins (.npmrc save-exact), Vitest 5
+- [x] Vite proxy /api -> :8000 (no CORS change in the backend)
+- [x] Login (key in memory only), pending list (5 s refresh, countdown), approve/reject, history, audit badge
+- [x] Checked through the proxy: page 200, wrong key 401, pending list, audit verify
+- [x] Found: HTML like <img onerror=...> passes the Phase 9 argument scan -> React escaping is the real defence
+- [x] scripts/demo_dashboard.py parks 3 calls (incl. an XSS probe); docs/phase-11.md written
+- [x] LIVE (via the Vite proxy, by HTTP): approve -> executed, approve again -> 409, reject -> rejected, XSS args stay text, audit intact. A manual browser click-through is still worth doing before a demo
+- [x] timeLeft in dashboard/src/time.ts: written by Claude at my request, 12/12 Vitest tests pass
+- [ ] Optional self-study: CORS vs curl; why the XSS probe does not run; useEffect cleanup; what really stops double runs
+- Quiz skipped (my decision 2026-12-15, also for later phases)
+
+## Phase 10 checklist (complete. Done when: an MCP tool works through the guard -> met, demo_mcp.py 2026-12-13)
+- [x] Step 0: learned MCP (client/server, JSON-RPC, initialize -> tools/list -> tools/call, stdio vs HTTP)
+- [x] mcp==2.3.0 added (SDK v2: snake_case fields, errors wrapped in ExceptionGroup)
+- [x] fake_tools/notes_mcp.py: fake MCP server on 127.0.0.1:8002/mcp (search_notes, delete_note)
+- [x] tools.kind column (http | mcp) + CHECK constraint, migration ef1ad29ecd5d (up/down/up tested)
+- [x] app/mcp_forwarder.py: forward_mcp_call (same contract as forward_call; 504 timeout, 502 errors)
+- [x] main.py call_tool() picks the forwarder by kind; used by /tool-calls and approved runs
+- [x] Tests: test_mcp_forwarding.py (17, in-process fake server), test_mcp_content.py (7); 427 pass with reference version
+- [x] Live demo: allowed + masked, poisoned reply withheld, attacks 403, approval runs once, chain intact
+- [x] docs/phase-10.md written
+- [x] My own function: content_to_text written by me 2026-12-13; 427 tests passed
+- [x] Review found: audio/resource blocks silently DROPPED (elif "image" instead of else). Fixed by Claude at my
+      request (else + f"[{block.type} omitted]", type hints + docstring back). 428 tests pass
+- [x] Step questions 2026-12-13: Q3, Q4 right; Q1, Q2 mostly right (Q1: missed "who starts the request" + agent uses our REST API;
+      Q2: registry check at main.py stops it BEFORE policy runs; the server's tools/list is untrusted input)
+- [x] Phase 10 quiz passed 2026-12-13 (6 right, 2 mostly right, 1 half right;
+      gaps: Q5 why anyio.run works = worker thread has NO running loop; Q9 gave the risk but no defence)
+- [ ] Optional Step 4: AgentGuard as an MCP server (tools/list filtered by policy)
 
 ## Phase 9 checklist (Done when: test cases pass -> met, 92 Phase 9 tests; 403 total)
 - [x] app/masking.py: SECRET, EMAIL, CARD (+ Luhn), SSN, PHONE -> [LABEL] + counts
@@ -15,9 +65,9 @@ Checkpoint 3 written: docs/checkpoint-3.md (Phases 7-9, with 22 interview questi
 - [x] Fake tool: A100 has fake email/phone/test card, A103 has an injected note
 - [x] Live demo (scripts/demo_phase8_9.py): masked, withheld, 3 attacks blocked
 - [x] docs/phase-9.md written (decision: own regex instead of Presidio)
-- [ ] OWED: study checklist in docs/phase-9.md
-- [ ] OWED: my own function: write passes_luhn myself
-- [ ] OWED: Phase 9 quiz
+- [x] Study checklist in docs/phase-9.md (2026-12-12)
+- [x] My own function: passes_luhn (correct, 0 differences in 100k random tests; review: add isdigit() guard, since "" returned True and "41 11" crashed)
+- [x] Phase 9 quiz passed 2026-12-12 (gaps: Luhn still lets ~1/10 random numbers through; withheld reply makes masking first wasted work)
 
 ## Phase 8 checklist (Done when: floods are throttled -> met)
 - [x] Redis in docker-compose (password in .env), redis==8.1.0
@@ -29,12 +79,12 @@ Checkpoint 3 written: docs/checkpoint-3.md (Phases 7-9, with 22 interview questi
 - [x] Live demo: 100 parallel calls -> 55 x 200 + 45 x 429 (5 already used); 15 bad keys -> 10 x 401 + 5 x 429;
       audit had 10 auth.failed + 1 throttled, chain intact
 - [x] docs/phase-8.md written
-- [ ] OWED: study checklist in docs/phase-8.md
-- [ ] OWED: my own function: write seconds_left myself
-- [ ] OWED: Phase 8 quiz
+- [x] Study checklist in docs/phase-8.md (2026-12-12)
+- [x] My own function: seconds_left (correct, matches the real code)
+- [x] Phase 8 quiz passed 2026-12-12 (gaps: missing EXPIRE = memory leak only, key name holds the window; proxy IP makes lock-out hit everyone)
 
 ## Phase 7 checklist
-Phase 7: Audit log (built, speedrun; review + quiz owed)
+Phase 7: Audit log (complete: review + quiz done 2026-12-12)
 Done when: tampering is detected. (met: demo_audit.py names the edited entry; 282 tests)
 
 ## Phase 7 checklist
@@ -53,9 +103,9 @@ Done when: tampering is detected. (met: demo_audit.py names the edited entry; 28
       GET /audit, GET /audit/verify (?known_hash catches deleted newest entries); 18 tests
 - [x] Step 4: scripts/demo_audit.py run live (trigger refused UPDATE; edit with trigger off
       reported as entry 8; restored -> intact); docs/phase-7.md written
-- [ ] OWED: Step 2 questions (append vs record, trigger vs chain, lock held until commit)
-- [ ] OWED: my review of Step 3 code (app/main.py, app/audit.py)
-- [ ] OWED: Phase 7 quiz
+- [x] Step 2 questions answered (all right) 2026-12-12
+- [x] Step 3 review: same-transaction admin audit explained, remaining risk = owner with AUDIT_KEY
+- [x] Phase 7 quiz passed 2026-12-12 (gap: AUDIT_KEY lives in .env, outside the DB)
 
 ## Phase 6 checklist (complete: an approved call runs only once)
 
@@ -171,6 +221,7 @@ Done when: tampering is detected. (met: demo_audit.py names the edited entry; 28
 - Phase 7: hash-chained (HMAC) append-only audit log, tamper detection endpoint.
 - Phase 8: Redis rate limit, daily budget, failed-login lock-out (429, fail closed).
 - Phase 9: masking of tool replies, argument + prompt-injection checks (with known limits).
+- Phase 10: MCP tools (kind="mcp") forwarded through all existing checks.
 - Debugged: broken Anaconda Python registration; missing colon on a def line.
 
 ## Decisions
@@ -195,3 +246,7 @@ Done when: tampering is detected. (met: demo_audit.py names the edited entry; 28
   /agents/x/activate (8000) or Postgres (5432). Fix: allowlist host AND port,
   (registering tools now needs the admin key, so only the admin can do this).
 - Tools are still reachable directly; when do we put them on a private network?
+- MCP: one session (handshake) per call. Session pool later?
+- Dashboard: real admin login (per-admin accounts, HttpOnly cookie) instead of pasting the shared key.
+- Should scan_arguments flag HTML (<script>, onerror=)? Today only the dashboard's escaping stops it.
+- MCP: registry name must equal the MCP tool name; two servers with a "search" tool clash (add remote_name?).

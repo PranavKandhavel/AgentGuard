@@ -1,0 +1,3 @@
+# Shell scripts run inside Linux containers: they must keep Unix line endings
+# (LF). With Windows endings (CRLF), sh fails with "\r: not found".
+*.sh text eol=lf
