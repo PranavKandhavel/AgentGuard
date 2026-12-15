@@ -1,0 +1,36 @@
+/* Plain CSS for the whole dashboard: no UI library, nothing to learn but CSS. */
+:root {
+  font-family: system-ui, sans-serif;
+  color: #1f2328;
+  background: #f6f8fa;
+}
+body { margin: 0; }
+button { cursor: pointer; padding: 6px 12px; border: 1px solid #c8ccd0; border-radius: 6px; background: white; }
+button:disabled { cursor: not-allowed; opacity: 0.5; }
+
+.login { max-width: 320px; margin: 15vh auto; display: flex; flex-direction: column; gap: 10px; }
+.login input { padding: 8px; font-size: 1rem; }
+.hint { color: #656d76; font-size: 0.85rem; }
+
+.app header { display: flex; align-items: center; gap: 12px; padding: 10px 20px; background: #24292f; color: white; }
+.app header h1 { font-size: 1.2rem; margin: 0 12px 0 0; }
+.app header nav { display: flex; gap: 6px; flex: 1; }
+nav button.active { background: #0969da; color: white; border-color: #0969da; }
+main { padding: 20px; }
+
+table { border-collapse: collapse; width: 100%; background: white; }
+th, td { border-bottom: 1px solid #d0d7de; padding: 8px; text-align: left; vertical-align: top; }
+pre { margin: 0; font-size: 0.85rem; white-space: pre-wrap; word-break: break-all; }
+.actions { display: flex; gap: 6px; }
+.approve { background: #1f883d; color: white; border-color: #1f883d; }
+.reject { background: #cf222e; color: white; border-color: #cf222e; }
+
+.error { color: #cf222e; }
+.message { background: #ddf4ff; padding: 8px; border-radius: 6px; white-space: pre-wrap; }
+.empty { color: #656d76; }
+.badge.good { background: #dafbe1; }
+.badge.bad { background: #ffebe9; color: #cf222e; font-weight: bold; }
+.status { padding: 2px 8px; border-radius: 10px; background: #eaeef2; }
+.status.executed { background: #dafbe1; }
+.status.failed, .status.rejected { background: #ffebe9; }
+.status.expired { background: #fff8c5; }
